@@ -62,15 +62,16 @@ def test_board_tool_arguments_and_context_use_the_current_speaker(monkeypatch):
         c.allowed_until = time.monotonic() + 10
         agent = Facilitator(c, generation, "alice")
         write = Mock()
-        monkeypatch.setattr(room_api, "apply_voice_board", write)
+        monkeypatch.setattr(room_api, "apply_voice", write)
         with pytest.raises(ToolError):
             await agent.propose_constraint(None, 1.5)
         with pytest.raises(ToolError):
             await agent.record_preference(None, "  ")
         write.assert_not_called()
         await agent.record_preference(None, "Tokyo")
-        room, uid, action, turn_id, allowed = write.call_args.args
+        room, uid, kind, action, turn_id, allowed = write.call_args.args
         assert room == "test" and uid == "alice" and turn_id == agent.turn_id
+        assert kind == "board"
         assert action.destination == "Tokyo" and allowed()
         member = {"id": "alice", "name": "Alice", "consent": True}
         entry = {
@@ -81,10 +82,18 @@ def test_board_tool_arguments_and_context_use_the_current_speaker(monkeypatch):
             "status": "personal",
             "last_change": {"turn_id": "private-turn"},
         }
-        read = Mock(return_value={"members": [member], "board": {"entries": [entry]}})
+        plan = {"active_job": None, "proposal": None, "source": "sample"}
+        read = Mock(
+            return_value={
+                "members": [member],
+                "board": {"entries": [entry]},
+                "plan": plan,
+            }
+        )
         monkeypatch.setattr(room_api, "get_room", read)
         context = await agent.get_room_context(None)
         read.assert_called_once_with("test", "alice")
+        assert context["proposal"] is None and context["research"] is None
         assert context["entries"] == [
             {
                 "kind": "preference",
@@ -387,3 +396,30 @@ def test_worker_lease_prevents_duplicates_and_nonowner_release(monkeypatch):
     assert agent_control.lease("room", "worker-two")
     data["agent_lease"]["until"] = 0
     assert agent_control.lease("room", "worker-three")
+
+
+def test_research_tool_returns_job_immediately_and_schedules(monkeypatch):
+    async def run():
+        c = controller()
+        generation = c.floor.begin("alice")
+        c.floor.commit("alice", generation)
+        c.allowed_until = time.monotonic() + 10
+        agent = Facilitator(c, generation, "alice")
+        room = {"plan": {"active_job": {"id": "job-1", "status": "queued"}}}
+        write, schedule = Mock(return_value=room), Mock()
+        monkeypatch.setattr(room_api, "apply_voice", write)
+        monkeypatch.setattr(room_api, "schedule_research", schedule)
+        assert await agent.start_research(None) == {
+            "status": "queued",
+            "job_id": "job-1",
+        }
+        _, uid, kind, action, turn_id, _ = write.call_args.args
+        assert (uid, kind, action.action) == ("alice", "plan", "start_research")
+        schedule.assert_called_once_with("test", room)
+        write.side_effect = HTTPException(
+            409, "Confirm a group budget before research."
+        )
+        with pytest.raises(ToolError):
+            await agent.start_research(None)
+
+    asyncio.run(run())

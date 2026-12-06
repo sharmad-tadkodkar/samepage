@@ -37,6 +37,7 @@ from agent_policy import Floor
 from config import gemini_settings
 from decision_board import Label, Money, SetPreference, SuggestBudget
 from gemini_turn import ManualAudioModel
+from planning import StartResearch
 
 load_dotenv(".env")
 log = logging.getLogger("samepage.agent")
@@ -49,7 +50,8 @@ Use record_preference for an unambiguous first-person preferred destination, inc
 Use propose_constraint for a clear suggested per-person budget with an exact INR amount. Keep all discussed budgets pending until a human confirms on the board. Do not convert currencies or total group costs into per-person values.
 Ask a clarification for ambiguous destinations, amounts, units, currency, or speakers. Take no write action when unsure. Use get_room_context when asked about existing board state.
 Confirm a board write aloud only after the tool reports success, and distinguish personal preferences and pending suggestions from confirmed constraints.
-You cannot book, browse, approve proposals or perform external actions. Say so when asked.
+Use start_research when the speaker asks you to find or research trip options. It returns at once; say research has started and results will appear on the board. Results come from a sample inventory with fictional prices, never live availability.
+You cannot book, browse the web, approve proposals or perform external actions. Approval needs every member to approve on the board. Say so when asked.
 No greeting or unsolicited turn. Never read internal participant identifiers aloud.
 """
 
@@ -90,12 +92,15 @@ class Facilitator(Agent):
             and self.controller.floor.state in {"processing", "speaking"}
         )
 
-    async def write_board(self, action: SetPreference | SuggestBudget):
+    async def write(
+        self, kind: str, action: SetPreference | SuggestBudget | StartResearch
+    ):
         try:
-            await asyncio.to_thread(
-                room_api.apply_voice_board,
+            return await asyncio.to_thread(
+                room_api.apply_voice,
                 self.controller.room_id,
                 self.uid,
+                kind,
                 action,
                 self.turn_id,
                 self.turn_active,
@@ -110,7 +115,7 @@ class Facilitator(Agent):
             action = SetPreference(destination=destination)
         except ValidationError:
             raise ToolError("A single short destination name is required.") from None
-        await self.write_board(action)
+        await self.write("board", action)
         return {"status": "personal", "destination": action.destination}
 
     @function_tool()
@@ -124,11 +129,21 @@ class Facilitator(Agent):
             raise ToolError(
                 "Provide an exact positive whole-rupee budget per person."
             ) from None
-        await self.write_board(action)
+        await self.write("board", action)
         return {
             "status": "pending",
             "budget_per_person_inr": action.budget_per_person_inr,
         }
+
+    @function_tool()
+    async def start_research(self, context: RunContext) -> dict:
+        """Start background research for trip options when the selected speaker asks to find options. Requires a confirmed group budget. Returns immediately with a job ID; results appear on the board later. Results use fictional sample prices, not live availability."""
+        room = await self.write("plan", StartResearch())
+        job = room["plan"]["active_job"]
+        if not job:
+            raise ToolError("Research could not start. Try again on the board.")
+        room_api.schedule_research(self.controller.room_id, room)
+        return {"status": job["status"], "job_id": job["id"]}
 
     @function_tool()
     async def get_room_context(self, context: RunContext) -> dict:
@@ -149,6 +164,11 @@ class Facilitator(Agent):
         entries = room["board"]["entries"]
         confirmed = [e for e in entries if e["status"] == "confirmed"]
         recent = [e for e in entries if e["status"] != "confirmed"][-12:]
+        plan = room["plan"]
+        proposal = plan["proposal"]
+        selected = proposal and next(
+            o for o in proposal["options"] if o["id"] == proposal["selected"]
+        )
         return {
             "entries": [
                 {
@@ -158,7 +178,18 @@ class Facilitator(Agent):
                 }
                 | {"participant": members.get(entry["participant_id"], "Participant")}
                 for entry in confirmed + recent
-            ]
+            ],
+            "research": plan["active_job"] and plan["active_job"]["status"],
+            "proposal": proposal
+            and {
+                "revision": proposal["revision"],
+                "status": proposal["status"],
+                "selected": selected["name"],
+                "cost_per_person_inr": selected["cost_per_person_inr"],
+                "approvals": sum(v == "approve" for v in proposal["votes"].values()),
+                "voters": len(proposal["voters"]),
+                "source": plan["source"],
+            },
         }
 
     async def realtime_audio_output_node(self, audio, model_settings):
@@ -250,7 +281,9 @@ class Controller:
             or participant.kind != rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
         ):
             raise ControlRejected("Join human voice first.")
-        async with asyncio.timeout(3):
+        # Cold Firestore reads take 1.5-3+ s. A slow read only pauses audio (the
+        # frame gate expires 2 s after the last success), so allow it to finish.
+        async with asyncio.timeout(8):
             await asyncio.to_thread(authorize, self.room_id, uid, consent=consent)
 
     async def close_turn(self):

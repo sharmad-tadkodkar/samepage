@@ -379,3 +379,35 @@ task at a time. A failed or slow renewal is retried. The turn stops only if the
 lease is held by another owner or has not been renewed for 15 seconds, before the
 20-second lease expires. Consent checks still fail closed and are no longer
 delayed by lease I/O.
+
+## 2026-12-06 — Phase 5 planning and consensus
+
+Plan state lives in the room document's `plan` field, beside the board, so the
+intent version, job status, proposal and votes change in one Firestore
+transaction. This gives atomic stale-result rejection without a queue or
+another collection. The cost is more contention on one document.
+
+The intent is version-tracked through a single dependency: the confirmed budget
+(the only hard constraint). Preferences are captured as a ranking hint when a
+job starts and do not bump the version, so a preference edit never invalidates
+approvals. Best-effort cancellation is omitted; the commit-time version check
+provides correctness.
+
+Research uses a clearly labelled local inventory with fictional prices and a
+configurable delay, so stale results can be shown live. A bounded two-thread
+executor runs jobs in whichever process accepted the request: the API, or the
+voice worker for the tool. A transactional queued → running claim ensures one
+runner per job. Deadlines turn abandoned jobs into failed ones.
+
+Approval is unanimous among the members active when the proposal revision was
+created. Votes require an explicit strict boolean from the authenticated member
+on the board. The model has no vote tool, and votes from earlier revisions are
+refused. Any owner revision or budget change clears eligibility. `prepare_action`
+creates a preview only. The owner, as stand-in account holder, confirms it to
+`ready`. No execution path exists until Phase 6 adds one behind these checks.
+
+The worker's per-check authorization timeout was raised from 3 to 8 seconds.
+Cold Firestore reads from this development machine measured 1.5–1.8 s, and
+occasional slower reads cancelled a first turn. Audio forwarding still stops
+2 seconds after the last successful consent check, so the longer timeout does
+not extend the time audio can flow without fresh authorization.

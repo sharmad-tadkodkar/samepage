@@ -1,6 +1,6 @@
 # Implementation progress
 
-**Current status: Phase 4 PASSED (local).** Phase 5 not started. The Phase 2
+**Current status: Phase 5 PASSED (local).** Phase 6 not started. The Phase 2
 and Phase 3 physical-device checks remain explicitly deferred until shared
 HTTPS hosting.
 
@@ -551,3 +551,102 @@ stale worker replied without calling the tool); budget is the only conflict
 rule; physical-device checks for Phases 2–3 are still deferred until HTTPS hosting.
 
 **Next:** Phase 5, agentic planning, research jobs and consensus, on the user's instruction.
+
+
+## Phase 5 — 2026-12-06 — planning, stale results and consensus
+
+- **Status: PASSED (local)** against real Firebase/Firestore, LiveKit Cloud and
+  Vertex `gemini-3.8-live`. No external action path exists.
+- Implemented (`planning.py`, wired through `room_api.py`):
+  - **Intent versions:** dependency map is confirmed budget → research,
+    proposal, approvals, action. Any change to the confirmed budget bumps the
+    requirements version and supersedes the proposal and action preview.
+    Preferences and drafts are untouched.
+  - **Research jobs:** durable job records in the room document (queued →
+    running → completed | failed | stale), at most one active per version, the
+    last 10 kept, 120-second deadline. A two-thread bounded runner moves a job to
+    running with a transactional claim, so only one runner wins. The commit
+    rechecks the intent version **in the same transaction** and marks old results
+    stale instead of applying them.
+  - **Sample research:** a deterministic hard-budget filter over a labelled local
+    inventory with fictional prices. Recorded preferences are captured at start
+    and rank matches first. Over-budget options are listed as trade-offs. The
+    delay is configurable (`RESEARCH_DELAY_SECONDS`, default 15).
+  - **Proposals:** monotonic revisions with options, cost, evidence label,
+    budget and intent version. Only the owner can propose another option, which
+    creates a new revision, clears votes and freezes the current active members
+    as voters.
+  - **Unanimous approval:** each voter casts an explicit board vote for the
+    current revision. A strict boolean is required, so a loose "yes" string is
+    rejected. Stale, non-voter, forged-field and closed-vote requests are refused.
+    One reject closes the vote. The AI has no approval tool.
+  - **`prepare_action`:** the owner creates a calendar-event *preview* after
+    approval, then confirms it, ending in state `ready`. It is marked "Not
+    connected. No event will be created."; execution is Phase 6.
+  - **Voice:** a `start_research` tool returns the job ID at once and schedules
+    the runner. `get_room_context` reports research and proposal status. Same
+    consent and active-turn checks as board writes.
+  - **UI:** a new `Planning.tsx` panel shows jobs, the proposal, approvals and
+    the action preview.
+- Reliability fix found by the live test: the worker's 3-second limit on its
+  consent/membership read was shorter than cold Firestore reads from this
+  machine (measured at 1.5–1.8 s, occasionally more), which produced "AI control
+  failed" on a first turn. It is now 8 seconds. Audio remains gated 2 seconds
+  after the last successful check, and authorization still fails closed.
+- Tests: `tests/test_planning.py` (6 tests: late/stale commits, unrelated
+  preferences preserved, unanimous approval, revision reset, idempotent repeats,
+  single-runner claim, non-voters, forged fields, voice consent/turn) and a
+  research tool test in `tests/test_agent.py`. Room fixtures moved to
+  `tests/conftest.py`. Voice test helpers moved to `frontend/tests/voice-helpers.ts`.
+  New live test: `frontend/tests/plan.live.spec.ts`.
+
+| Check | Actual result |
+| --- | --- |
+| `.venv/bin/python -m pytest -q` | **60 passed** |
+| Ruff check / format, mypy (8 modules), `npm run build` | Passed; existing bundle-size warning |
+| `plan.live.spec.ts` alone (backend `RESEARCH_DELAY_SECONDS=45`) | **Passed** in 2.8 min |
+| Full live suite, every switch including `PLAN_SMOKE` | **9 passed** in 6.8 min |
+| Live auth smoke, legacy browser smoke | Both passed |
+
+Live exit-gate run: Bob **spoke** ₹60,000 (worker log: `propose_constraint
+60000`), and the owner confirmed it. Research started (version 2). Bob **spoke**
+the correction (`propose_constraint 45000`), and the owner confirmed it
+(version 3). The running version-2 job then finished as **stale** and created no
+proposal. New research produced a proposal within ₹45,000 with over-budget
+exclusions. Alice's approval alone did not unlock the action. The owner revised
+the proposal, which cleared Alice's approval. Both members approved the new
+revision, and the owner prepared and confirmed the preview. Bob's refresh
+restored the approved proposal and the ready preview. Phase 3 timings in the
+full run: first Gemini audio 1,903 ms after commit; interrupt confirmed in UI
+1,838 ms (polling upper bound; earlier runs were about 830 ms).
+
+### Acceptance
+
+- **PASS:** a 60,000 job overtaken by a 45,000 correction cannot update the
+  proposal, including when it completes late (unit and live).
+- **PASS:** research runs on a background thread; the tool and endpoint return
+  immediately and human/AI voice continues (live suite).
+- **PASS:** unrelated preferences are unchanged after a budget correction (unit).
+- **PASS:** one approval in a two-person unanimous room does not unlock the
+  action (unit and live).
+- **PASS:** both approve the same current revision → preview is eligible (unit and live).
+- **PASS:** revising resets eligibility; stale approval requests get 409 (unit and live).
+- **PASS:** repeated research, votes and prepares are idempotent; concurrent
+  claims allow one runner (deterministic unit tests).
+
+### Limits
+
+- Research is a fictional sample inventory, not search or a Flash model (Phase 6A).
+  Dates, group size and capacity are not modelled; budget is the only hard constraint.
+- The runner is in-process (API or worker). If the process dies, the job
+  expires to failed after 120 seconds and can be restarted. Cloud Run needs
+  always-allocated CPU, or a durable queue, before relying on this (Phase 7).
+- There is no cancel action. Correctness relies on the commit-time version check.
+- Voters are frozen per revision. If a voter leaves, the owner must re-propose
+  to re-evaluate.
+- The voice `start_research` tool is unit-tested but was not exercised by
+  spoken input in the live suite. The live test starts research from the UI.
+- The plan state shares the room document, which adds write contention (see the
+  Phase 4 lease fix). Fine for a small demo; split it out if rooms grow.
+
+**Next:** Phase 6, focused Google integrations and secure execution, on the user's instruction.

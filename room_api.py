@@ -20,6 +20,7 @@ from livekit import api as livekit_api
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+import planning
 from config import ConfigurationError, livekit_settings
 from decision_board import BoardAction
 from decision_board import apply as apply_board
@@ -125,6 +126,7 @@ def public(room_id, data):
         "revision": data["revision"],
         "owner": data["owner"],
         "board": board_snapshot(data.get("board")),
+        "plan": planning.snapshot(data.get("plan")),
         "members": [
             {
                 **{k: v for k, v in m.items() if k != "last_seen"},
@@ -170,7 +172,13 @@ def change(
         elif action == "presence":
             data["members"][uid]["last_seen"] = time.time()
         elif action == "board":
+            budget = planning.confirmed_budget(data)
             apply_board(data, uid, body, turn_id=turn_id, turn_active=turn_active)
+            planning.sync_intent(data, budget)
+        elif action == "plan":
+            if turn_id and (not data["members"][uid]["consent"] or not turn_active()):
+                raise HTTPException(403, "AI turn is no longer authorized.")
+            planning.apply(data, uid, body)
     data["revision"] += 1
     transaction.set(document, data)
     return public(document.id, data)
@@ -185,21 +193,55 @@ def mutate(room_id, uid, action, body=None):
         raise HTTPException(503, "Room storage unavailable. Retry shortly.") from None
 
 
-def apply_voice_board(
-    room_id: str, uid: str, body: BoardAction, turn_id: str, active: Callable[[], bool]
+def apply_voice(
+    room_id: str,
+    uid: str,
+    action: str,
+    body: BoardAction | planning.PlanAction,
+    turn_id: str,
+    active: Callable[[], bool],
 ):
     try:
         return firestore.transactional(change)(
             database().transaction(max_attempts=3),
             ref(room_id),
             uid,
-            "board",
+            action,
             body,
             turn_id=turn_id,
             turn_active=active,
         )
     except GoogleAPICallError:
         raise HTTPException(503, "Room storage unavailable. Retry shortly.") from None
+
+
+def system_change(transaction, document, fn):
+    data = document.get(transaction=transaction, timeout=10).to_dict()
+    if not data:
+        raise HTTPException(404, "Room unavailable.")
+    result = fn(data)
+    data["revision"] += 1
+    transaction.set(document, data)
+    return result
+
+
+def system_mutate(room_id: str, fn: Callable[[dict], object]):
+    """Server-originated room write (research runner); no member identity."""
+    try:
+        return firestore.transactional(system_change)(
+            database().transaction(max_attempts=3), ref(room_id), fn
+        )
+    except GoogleAPICallError:
+        raise HTTPException(503, "Room storage unavailable. Retry shortly.") from None
+
+
+def schedule_research(room_id: str, room: dict) -> None:
+    job = room["plan"]["active_job"]
+    if job and job["status"] == "queued":
+        # Duplicate submissions are harmless: only one claim can move it to running.
+        planning.RUNNER.submit(
+            planning.run, room_id, job["id"], system_mutate, planning.research_delay()
+        )
 
 
 @router.post("/rooms", status_code=201)
@@ -248,6 +290,13 @@ def consent(room_id: str, body: Consent, uid: User):
 @router.post("/rooms/{room_id}/board")
 def edit_board(room_id: str, body: BoardAction, uid: User):
     return mutate(room_id, uid, "board", body)
+
+
+@router.post("/rooms/{room_id}/plan")
+def edit_plan(room_id: str, body: planning.PlanAction, uid: User):
+    room = mutate(room_id, uid, "plan", body)
+    schedule_research(room_id, room)
+    return room
 
 
 @router.get("/rooms/{room_id}/events")

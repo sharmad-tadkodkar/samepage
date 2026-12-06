@@ -67,6 +67,24 @@ credentials and existing Vertex Gemini configuration used by FastAPI:
    Each new AI turn starts a fresh model conversation. The board persists across
    refresh and reconnect. Suspected miscaptures can be corrected or withdrawn.
 
+### Plan and approve (Phase 5)
+
+1. After the owner confirms a group budget, choose **Research options** under
+   **Trip planning**, or ask the AI to "find trip options". Research runs in the
+   background against a **sample inventory with fictional prices**, never live
+   availability. `RESEARCH_DELAY_SECONDS` (default 15, max 60) sets how long it takes.
+2. Changing the confirmed budget bumps the requirements version. A job still
+   running for the old version finishes as **Stale** and is never applied. The
+   current proposal is marked outdated. Preferences and draft entries stay as they are.
+3. A completed job creates a proposal revision with options inside the budget, the
+   over-budget exclusions, and the source label. The owner can propose a different
+   option, which creates a new revision and clears every earlier vote.
+4. Approval is unanimous among the members active when that revision was created.
+   Each member chooses **Approve** or **Reject** on the board; the AI cannot vote.
+5. Once approved, the owner can **Prepare calendar preview** and **Confirm preview**.
+   This only records a confirmed preview. No calendar is connected and no external
+   action runs.
+
 ### Firebase prerequisites
 
 This workspace is configured for `samepage-516809` using ignored `.env` and
@@ -99,9 +117,9 @@ See [Firebase web setup](https://firebase.google.com/docs/web/setup),
 
 ```sh
 python -m pytest -q
-python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py gemini_turn.py voice_agent.py scripts tests
-python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py gemini_turn.py voice_agent.py scripts tests
-python -m mypy room_api.py decision_board.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
+python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py gemini_turn.py voice_agent.py scripts tests
+python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py gemini_turn.py voice_agent.py scripts tests
+python -m mypy room_api.py decision_board.py planning.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
 cd frontend
 npm run build
 SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 VOICE_SOAK_SECONDS=300 npm test
@@ -139,9 +157,15 @@ say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/bob.
 say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/budget.wav 'Please propose a budget of sixty thousand Indian rupees per person for this trip.'
 say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/ambiguous.wav 'Maybe fifty or sixty would work for the budget. I have not decided on the amount yet.'
 say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/question.wav 'Please suggest three places for a relaxing weekend trip and briefly explain why each is interesting.'
+say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/correction.wav 'Please change my budget suggestion to forty five thousand Indian rupees per person for this trip.'
 cd frontend
-SAMEPAGE_API_PORT=8770 LIVEKIT_SMOKE=1 ROOMS_SMOKE=1 VOICE_SMOKE=1 AGENT_SMOKE=1 AGENT_TEST_WAV=/tmp/samepage-board-wav/question.wav BOARD_SMOKE=1 BOARD_TEST_WAV_DIR=/tmp/samepage-board-wav npm test
+SAMEPAGE_API_PORT=8770 LIVEKIT_SMOKE=1 ROOMS_SMOKE=1 VOICE_SMOKE=1 AGENT_SMOKE=1 AGENT_TEST_WAV=/tmp/samepage-board-wav/question.wav BOARD_SMOKE=1 PLAN_SMOKE=1 BOARD_TEST_WAV_DIR=/tmp/samepage-board-wav npm test
 ```
+
+`PLAN_SMOKE` needs the backend started with `RESEARCH_DELAY_SECONDS=45`, so the
+spoken budget correction lands while the first research job is still running.
+The Playwright-launched Chromium needs macOS microphone permission for the app
+running the tests, even with the fake microphone.
 
 The board check uses three clear inputs and an ambiguous fourth, plus owner
 confirmation, correction, an over-budget draft, and persistence after refresh.

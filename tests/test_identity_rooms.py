@@ -1,5 +1,3 @@
-import hashlib
-from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -135,46 +133,6 @@ def test_withdraw_and_new_preference_keep_stable_id(client, state):
         "entries"
     ][0]
     assert updated["id"] == initial["id"] and updated["revision"] == 3
-
-
-@pytest.fixture
-def state(monkeypatch):
-    data = {
-        "owner": "alice",
-        "template": "travel",
-        "revision": 1,
-        "invite_hash": hashlib.sha256(b"private-invite").hexdigest(),
-        "members": {"alice": rooms.member("alice", "Alice", "owner")},
-    }
-
-    class Doc:
-        id = "room-one"
-
-        def get(self, **kwargs):
-            return SimpleNamespace(to_dict=lambda: deepcopy(data))
-
-    doc = Doc()
-
-    class Tx:
-        def set(self, document, value):
-            data.clear()
-            data.update(value)
-
-    monkeypatch.setattr(rooms, "ref", lambda _: doc)
-    monkeypatch.setattr(
-        rooms,
-        "mutate",
-        lambda room, uid, action, body=None: rooms.change(Tx(), doc, uid, action, body),
-    )
-    yield data
-
-
-@pytest.fixture
-def client(state):
-    app.dependency_overrides[rooms.identity] = lambda: "bob"
-    with TestClient(app) as client:
-        yield client
-    app.dependency_overrides.clear()
 
 
 def test_nonmember_cannot_read_write_or_subscribe(client):

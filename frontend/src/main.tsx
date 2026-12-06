@@ -10,6 +10,7 @@ import {
 } from "firebase/auth";
 import Diagnostics from "./Diagnostics";
 import DecisionBoard, { type Board } from "./DecisionBoard";
+import Planning, { type Plan } from "./Planning";
 import Voice from "./Voice";
 import "./style.css";
 
@@ -28,6 +29,7 @@ type Room = {
   owner: string;
   members: Member[];
   board: Board;
+  plan: Plan;
 };
 let configuration: object | null = null;
 try {
@@ -298,6 +300,20 @@ function App() {
               update={async (body) =>
                 acceptRoom(
                   await api<Room>("/rooms/" + room.id + "/board", body),
+                )
+              }
+            />
+          )}
+          {user && me?.active && (
+            <Planning
+              key={`plan-${room.id}`}
+              plan={room.plan}
+              members={room.members}
+              uid={user.uid}
+              owner={room.owner}
+              update={async (body) =>
+                acceptRoom(
+                  await api<Room>("/rooms/" + room.id + "/plan", body),
                 )
               }
             />
