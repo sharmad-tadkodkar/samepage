@@ -8,7 +8,6 @@ import {
   setPersistence,
   type User,
 } from "firebase/auth";
-import Diagnostics from "./Diagnostics";
 import DecisionBoard, { type Board } from "./DecisionBoard";
 import Planning, { type Plan } from "./Planning";
 import Voice from "./Voice";
@@ -334,12 +333,7 @@ function App() {
           </button>
         </>
       )}
-      <p>
-        <a href="/diagnostics">Phase 0 connection checks</a>
-      </p>
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(
-  location.pathname === "/diagnostics" ? <Diagnostics /> : <App />,
-);
+createRoot(document.getElementById("root")!).render(<App />);

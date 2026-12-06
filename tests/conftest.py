@@ -36,7 +36,9 @@ def state(monkeypatch):
     monkeypatch.setattr(
         rooms,
         "mutate",
-        lambda room, uid, action, body=None: rooms.change(Tx(), doc, uid, action, body),
+        lambda room, uid, action, body=None, **turn: rooms.change(
+            Tx(), doc, uid, action, body, **turn
+        ),
     )
     monkeypatch.setattr(
         rooms, "system_mutate", lambda room, fn: rooms.system_change(Tx(), doc, fn)

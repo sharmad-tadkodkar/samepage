@@ -411,3 +411,10 @@ Cold Firestore reads from this development machine measured 1.5–1.8 s, and
 occasional slower reads cancelled a first turn. Audio forwarding still stops
 2 seconds after the last successful consent check, so the longer timeout does
 not extend the time audio can flow without fresh authorization.
+
+## 2026-12-06 — Remove Phase 0 demo and starter
+
+Supersedes the Phase 0 decisions to preserve the static demo, its in-memory
+`/api/rooms` routes, the `/diagnostics` page and `sp_live/`. The Firebase rooms,
+voice tests and provider scripts now cover everything they demonstrated. Health
+stays at `/health`; provider checks stay in `scripts/`.

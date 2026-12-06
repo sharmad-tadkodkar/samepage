@@ -26,21 +26,9 @@ def no_credentials(monkeypatch):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_health_and_legacy_frontend_without_credentials():
+def test_health_without_credentials():
     with TestClient(app) as client:
         assert client.get("/health").json() == {"status": "ok"}
-        assert client.get("/").status_code == 200
-
-
-def test_missing_voice_configuration_is_safe_and_actionable(caplog):
-    with TestClient(app) as client:
-        code = client.post("/api/rooms").json()["code"]
-        path = f"/api/rooms/{code}"
-        session = client.post(f"{path}/join", json={"name": "Smoke"}).json()["session"]
-        response = client.post(f"{path}/voice", headers={"Authorization": session})
-        assert response.status_code == 503
-        assert "LIVEKIT_URL" in response.json()["detail"]
-        assert session not in caplog.text
 
 
 @pytest.mark.parametrize(

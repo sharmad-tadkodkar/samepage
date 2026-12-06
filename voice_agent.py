@@ -97,13 +97,13 @@ class Facilitator(Agent):
     ):
         try:
             return await asyncio.to_thread(
-                room_api.apply_voice,
+                room_api.mutate,
                 self.controller.room_id,
                 self.uid,
                 kind,
                 action,
-                self.turn_id,
-                self.turn_active,
+                turn_id=self.turn_id,
+                turn_active=self.turn_active,
             )
         except HTTPException as exc:
             raise ToolError(exc.detail) from None

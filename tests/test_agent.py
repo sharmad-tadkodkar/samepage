@@ -62,14 +62,15 @@ def test_board_tool_arguments_and_context_use_the_current_speaker(monkeypatch):
         c.allowed_until = time.monotonic() + 10
         agent = Facilitator(c, generation, "alice")
         write = Mock()
-        monkeypatch.setattr(room_api, "apply_voice", write)
+        monkeypatch.setattr(room_api, "mutate", write)
         with pytest.raises(ToolError):
             await agent.propose_constraint(None, 1.5)
         with pytest.raises(ToolError):
             await agent.record_preference(None, "  ")
         write.assert_not_called()
         await agent.record_preference(None, "Tokyo")
-        room, uid, kind, action, turn_id, allowed = write.call_args.args
+        room, uid, kind, action = write.call_args.args
+        turn_id, allowed = write.call_args.kwargs.values()
         assert room == "test" and uid == "alice" and turn_id == agent.turn_id
         assert kind == "board"
         assert action.destination == "Tokyo" and allowed()
@@ -407,13 +408,13 @@ def test_research_tool_returns_job_immediately_and_schedules(monkeypatch):
         agent = Facilitator(c, generation, "alice")
         room = {"plan": {"active_job": {"id": "job-1", "status": "queued"}}}
         write, schedule = Mock(return_value=room), Mock()
-        monkeypatch.setattr(room_api, "apply_voice", write)
+        monkeypatch.setattr(room_api, "mutate", write)
         monkeypatch.setattr(room_api, "schedule_research", schedule)
         assert await agent.start_research(None) == {
             "status": "queued",
             "job_id": "job-1",
         }
-        _, uid, kind, action, turn_id, _ = write.call_args.args
+        _, uid, kind, action = write.call_args.args
         assert (uid, kind, action.action) == ("alice", "plan", "start_research")
         schedule.assert_called_once_with("test", room)
         write.side_effect = HTTPException(

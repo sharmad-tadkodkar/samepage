@@ -1,6 +1,5 @@
 target-version = "py311"
 line-length = 88
-extend-exclude = ["sp_live"]
 
 [lint]
 select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "BLE"]

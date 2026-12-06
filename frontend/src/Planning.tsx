@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { rupees } from "./DecisionBoard";
 
 type Option = {
   id: string;
@@ -40,11 +41,6 @@ export type Plan = {
   source: string;
 };
 
-const rupees = new Intl.NumberFormat("en-IN", {
-  style: "currency",
-  currency: "INR",
-  maximumFractionDigits: 0,
-});
 const JOB_LABEL: Record<Job["status"], string> = {
   queued: "Queued",
   running: "Running",

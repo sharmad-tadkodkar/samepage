@@ -184,35 +184,18 @@ def change(
     return public(document.id, data)
 
 
-def mutate(room_id, uid, action, body=None):
+def transact(fn, room_id, *args, **kwargs):
     try:
-        return firestore.transactional(change)(
-            database().transaction(max_attempts=3), ref(room_id), uid, action, body
+        return firestore.transactional(fn)(
+            database().transaction(max_attempts=3), ref(room_id), *args, **kwargs
         )
     except GoogleAPICallError:
         raise HTTPException(503, "Room storage unavailable. Retry shortly.") from None
 
 
-def apply_voice(
-    room_id: str,
-    uid: str,
-    action: str,
-    body: BoardAction | planning.PlanAction,
-    turn_id: str,
-    active: Callable[[], bool],
-):
-    try:
-        return firestore.transactional(change)(
-            database().transaction(max_attempts=3),
-            ref(room_id),
-            uid,
-            action,
-            body,
-            turn_id=turn_id,
-            turn_active=active,
-        )
-    except GoogleAPICallError:
-        raise HTTPException(503, "Room storage unavailable. Retry shortly.") from None
+def mutate(room_id, uid, action, body=None, **turn):
+    """Member write; voice tools pass turn_id/turn_active for consent checks."""
+    return transact(change, room_id, uid, action, body, **turn)
 
 
 def system_change(transaction, document, fn):
@@ -227,12 +210,7 @@ def system_change(transaction, document, fn):
 
 def system_mutate(room_id: str, fn: Callable[[dict], object]):
     """Server-originated room write (research runner); no member identity."""
-    try:
-        return firestore.transactional(system_change)(
-            database().transaction(max_attempts=3), ref(room_id), fn
-        )
-    except GoogleAPICallError:
-        raise HTTPException(503, "Room storage unavailable. Retry shortly.") from None
+    return transact(system_change, room_id, fn)
 
 
 def schedule_research(room_id: str, room: dict) -> None:

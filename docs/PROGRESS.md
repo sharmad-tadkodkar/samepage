@@ -650,3 +650,22 @@ full run: first Gemini audio 1,903 ms after commit; interrupt confirmed in UI
   Phase 4 lease fix). Fine for a small demo; split it out if rooms grow.
 
 **Next:** Phase 6, focused Google integrations and secure execution, on the user's instruction.
+
+
+## Cleanup — 2026-12-06 — code bloat removal
+
+- Removed, at the user's request: the Phase 0 in-memory demo (legacy
+  `/api/rooms` routes and WebSocket in `app.py`, static `web/` client,
+  `docs/LEGACY_DEMO.md`, `tests/test_room.py`, `tests/browser_smoke.py`), the
+  `/diagnostics` page (`Diagnostics.tsx`, `livekit.live.spec.ts`), and the unused
+  `sp_live/` LiveKit starter. All of it duplicated features the Firebase app now
+  provides, and is still available in git history. `sp_live/.env.local` and
+  `sp_live/.venv` are untracked local files and were left on disk.
+- Deduplicated: one `room_api.transact` helper replaces three copies of the
+  Firestore transaction/error wrapper (`apply_voice` folded into `mutate`); one
+  shared rupee formatter; removed the never-read `Floor.started` field.
+- README trimmed to the current app; the Phase 0 setup duplicate is gone.
+- Checks: pytest **56 passed** (4 legacy-only tests removed); Ruff, mypy
+  (9 modules), strict TypeScript and build passed. Full live suite **6 passed**
+  in 6.6 min (Phase 3 audio 1,905 ms, interrupt 824 ms). Live auth smoke and the
+  Gemini mock probe passed.
