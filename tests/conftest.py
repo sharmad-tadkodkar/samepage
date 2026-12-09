@@ -5,12 +5,23 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+import integrations
 import room_api as rooms
 from app import app
 
 
 @pytest.fixture
-def state(monkeypatch):
+def screened(monkeypatch):
+    """MOCK scanner: records screened text and passes it; tests replace it to
+    simulate a block or an outage. Research uses the sample inventory."""
+    texts: list[str] = []
+    monkeypatch.setattr(integrations, "screen", lambda text, **kw: texts.append(text))
+    monkeypatch.setattr(integrations, "research_enabled", lambda: False)
+    return texts
+
+
+@pytest.fixture
+def state(monkeypatch, screened):
     data = {
         "owner": "alice",
         "template": "travel",
@@ -34,14 +45,7 @@ def state(monkeypatch):
 
     monkeypatch.setattr(rooms, "ref", lambda _: doc)
     monkeypatch.setattr(
-        rooms,
-        "mutate",
-        lambda room, uid, action, body=None, **turn: rooms.change(
-            Tx(), doc, uid, action, body, **turn
-        ),
-    )
-    monkeypatch.setattr(
-        rooms, "system_mutate", lambda room, fn: rooms.system_change(Tx(), doc, fn)
+        rooms, "transact", lambda fn, room, *args, **kw: fn(Tx(), doc, *args, **kw)
     )
     yield data
 

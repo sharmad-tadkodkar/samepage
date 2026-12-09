@@ -1,21 +1,29 @@
-"""Phase 5: versioned research jobs, proposals, unanimous approval, action previews.
+"""Phases 5-6: versioned research jobs, proposals, unanimous approval, and one
+calendar action executed through a transactional outbox.
 
 All state lives in the room document's `plan` field and every change runs inside
-the room transaction, so version checks and commits are atomic.
+the room transaction, so version checks and commits are atomic. External calls
+(research, screening, Calendar) run outside transactions in background workers.
 """
 
 import contextlib
+import json
+import logging
 import os
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
 from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import Field
 
+import integrations
 from decision_board import Board, Constraint, Input, Preference, Revision
+
+log = logging.getLogger("samepage.planning")
 
 SOURCE = "SamePage sample inventory: fictional prices, not live availability"
 # id, name, destination, nights, INR per person (fictional sample data)
@@ -29,8 +37,13 @@ INVENTORY = (
     ("kyoto-temples", "Kyoto temples and gardens", "Kyoto", 5, 128000),
     ("tokyo-city", "Tokyo city break", "Tokyo", 5, 135000),
 )
-JOB_TIMEOUT = 120
+JOB_TIMEOUT = 240  # two Flash calls x 3 attempts x 25 s, screening, a 45 s test delay
 ACTIVE_JOB = {"queued", "running"}
+# Action states: awaiting_confirmation -> queued -> executing -> completed | failed |
+# reconciliation_required. Only unsent states can be superseded.
+UNSENT = {"awaiting_confirmation", "queued"}
+BUSY = {"executing", "reconciliation_required"}
+RETRYABLE = {"failed", "reconciliation_required"}
 RUNNER = ThreadPoolExecutor(max_workers=2, thread_name_prefix="research")
 Hex = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
@@ -54,6 +67,7 @@ class Vote(Input):
 class PrepareAction(Input):
     action: Literal["prepare_action"]
     proposal_revision: Revision
+    start_date: date
 
 
 class ConfirmAction(Input):
@@ -68,9 +82,9 @@ PlanAction = Annotated[
 
 
 def research_delay() -> float:
-    # Sample research is instant; a visible delay lets groups (and tests) change
-    # requirements while a job runs.
-    return min(max(float(os.getenv("RESEARCH_DELAY_SECONDS", "15")), 0), 60)
+    # Optional extra delay so groups (and tests) can change requirements while a
+    # job runs; web research already takes several seconds.
+    return min(max(float(os.getenv("RESEARCH_DELAY_SECONDS", "0")), 0), 60)
 
 
 def plan_state(data: dict) -> dict:
@@ -102,7 +116,7 @@ def supersede(plan: dict) -> None:
     proposal, action = plan["proposal"], plan["action"]
     if proposal and proposal["status"] != "superseded":
         proposal["status"] = "superseded"
-    if action and action["state"] in {"awaiting_confirmation", "ready"}:
+    if action and action["state"] in UNSENT:
         action["state"] = "superseded"
 
 
@@ -133,8 +147,11 @@ def voters(data: dict) -> list[str]:
     return sorted(uid for uid, m in data["members"].items() if m["active"])
 
 
-def apply(data: dict, uid: str, action: PlanAction) -> None:
-    """Run inside the room transaction after membership authorization."""
+def apply(
+    data: dict, uid: str, action: PlanAction, calendar: dict | None = None
+) -> None:
+    """Run inside the room transaction after membership authorization.
+    `calendar` is the verified destination, read before the transaction."""
     plan, now, is_owner = plan_state(data), time.time(), data["owner"] == uid
     if isinstance(action, StartResearch):
         budget = confirmed_budget(data)
@@ -168,17 +185,17 @@ def apply(data: dict, uid: str, action: PlanAction) -> None:
         pending = plan["action"]
         if not is_owner:
             raise HTTPException(403, "Only the room owner can confirm this action.")
-        proposal = plan["proposal"]
-        if (
-            not pending
-            or pending["id"] != action.action_id
-            or pending["state"] != "awaiting_confirmation"
-            or not proposal
-            or proposal["status"] != "approved"
-            or proposal["revision"] != pending["proposal_revision"]
-        ):
+        if not pending or pending["id"] != action.action_id:
             raise HTTPException(409, "This action preview is no longer current.")
-        pending.update(state="ready", confirmed_by=uid)
+        stuck = pending["state"] == "executing" and now > pending["deadline"]
+        if pending["state"] in {"queued", "executing", "completed"} and not stuck:
+            return  # repeated confirmation never queues a second call
+        if pending["state"] not in RETRYABLE | {"awaiting_confirmation"} and not stuck:
+            raise HTTPException(409, "This action preview is no longer current.")
+        if not approved_current(plan, pending):
+            raise HTTPException(409, "This action preview is no longer current.")
+        # Outbox record: a worker claims it and calls Calendar outside the transaction.
+        pending.update(state="queued", confirmed_by=uid, error=None)
         return
 
     proposal = plan["proposal"]
@@ -197,7 +214,7 @@ def apply(data: dict, uid: str, action: PlanAction) -> None:
             and proposal["status"] == "proposed"
         ):
             return
-        if plan["action"] and plan["action"]["state"] != "superseded":
+        if plan["action"] and plan["action"]["state"] in UNSENT:
             plan["action"]["state"] = "superseded"
         proposal.update(
             selected=action.option_id,
@@ -223,29 +240,50 @@ def apply(data: dict, uid: str, action: PlanAction) -> None:
             raise HTTPException(403, "Only the room owner can prepare an action.")
         if proposal["status"] != "approved":
             raise HTTPException(409, "Every voter must approve this revision first.")
+        if not calendar:
+            raise HTTPException(503, "Demo calendar is not reachable.")
+        today = date.fromtimestamp(now)
+        if not today <= action.start_date <= today + timedelta(days=365):
+            raise HTTPException(422, "Choose a start date within the next year.")
         current = plan["action"]
+        if current and current["state"] in BUSY | {"queued"}:
+            raise HTTPException(409, "Finish the current calendar action first.")
         if (
             current
             and current["proposal_revision"] == proposal["revision"]
+            and current["preview"]["start_date"] == action.start_date.isoformat()
             and current["state"] != "superseded"
         ):
             return
         option = next(o for o in proposal["options"] if o["id"] == proposal["selected"])
+        end = action.start_date + timedelta(days=option["nights"])
         plan["action"] = {
-            "id": uuid4().hex,
+            "id": uuid4().hex,  # also the Calendar event id (valid base32hex)
             "proposal_revision": proposal["revision"],
             "state": "awaiting_confirmation",
             "prepared_by": uid,
             "preview": {
-                "type": "calendar_event_preview",
+                "type": "calendar_event",
                 "title": f"Trip: {option['name']}",
                 "destination": option["destination"],
                 "nights": option["nights"],
                 "cost_per_person_inr": option["cost_per_person_inr"],
-                "dates": "To be chosen",
-                "calendar": "Not connected. No event will be created.",
+                "start_date": action.start_date.isoformat(),
+                "end_date": end.isoformat(),  # departure day, inclusive
+                "calendar": calendar["calendar"],
+                "timezone": calendar["timezone"],
+                "attendees": [],  # no invitations are ever sent
             },
         }
+
+
+def approved_current(plan: dict, action: dict) -> bool:
+    proposal = plan["proposal"]
+    return bool(
+        proposal
+        and proposal["status"] == "approved"
+        and proposal["revision"] == action["proposal_revision"]
+    )
 
 
 def find(plan: dict, job_id: str) -> dict | None:
@@ -267,32 +305,82 @@ def claim(data: dict, job_id: str, now: float) -> dict | None:
     return None
 
 
-def search(budget: int, destinations: list[str]) -> tuple[list[dict], list[dict]]:
-    """Deterministic hard-constraint filter over the sample inventory."""
-    wanted = {d.casefold() for d in destinations}
+def rank(budget: int, destinations: list[str], items: list[dict]) -> dict:
+    """Deterministic hard-constraint filter; preferences rank first."""
+    wanted = [d.casefold() for d in destinations]
     options, excluded = [], []
-    for item_id, name, destination, nights, cost in INVENTORY:
-        option = {
+    for item in items:
+        place = item["destination"].casefold()
+        option = item | {"matches_preference": any(w in place for w in wanted)}
+        if item["cost_per_person_inr"] <= budget:
+            options.append(option)
+        else:
+            excluded.append(
+                option | {"over_by_inr": item["cost_per_person_inr"] - budget}
+            )
+    options.sort(key=lambda o: (not o["matches_preference"], o["cost_per_person_inr"]))
+    excluded.sort(key=lambda o: (not o["matches_preference"], o["over_by_inr"]))
+    return {"options": options[:3], "excluded": excluded[:3]}
+
+
+def sample(budget: int, destinations: list[str], note: str = "") -> dict:
+    items = [
+        {
             "id": item_id,
             "name": name,
             "destination": destination,
             "nights": nights,
             "cost_per_person_inr": cost,
-            "matches_preference": destination.casefold() in wanted,
             "evidence": SOURCE,
         }
-        if cost <= budget:
-            options.append(option)
-        else:
-            excluded.append(option | {"over_by_inr": cost - budget})
-    options.sort(key=lambda o: (not o["matches_preference"], o["cost_per_person_inr"]))
-    excluded.sort(key=lambda o: (not o["matches_preference"], o["over_by_inr"]))
-    return options[:3], excluded[:3]
+        for item_id, name, destination, nights, cost in INVENTORY
+    ]
+    return rank(budget, destinations, items) | {
+        "source": {"kind": "sample", "label": SOURCE, "note": note}
+    }
 
 
-def commit(
-    data: dict, job_id: str, options: list[dict], excluded: list[dict], now: float
-) -> None:
+class JobError(Exception):
+    """Failure with a message safe to show the room."""
+
+
+def research(budget: int, destinations: list[str]) -> dict:
+    """Grounded web research when configured, else the labelled sample inventory.
+    Web results reach the room only after Model Armor screening."""
+    if not integrations.research_enabled():
+        return sample(budget, destinations)
+    try:
+        found = integrations.web_research(budget, destinations)
+    except Exception:  # noqa: BLE001 - model/grounding error: keep a working demo
+        log.exception("Web research failed; using sample inventory")
+        return sample(budget, destinations, "Web research unavailable; sample shown.")
+    try:
+        integrations.screen(
+            json.dumps(
+                {"candidates": found["candidates"], "sources": found["sources"]}
+            ),
+            model_output=True,
+        )
+    except integrations.ScreeningBlocked as blocked:
+        raise JobError(f"Blocked by security screening ({blocked})") from None
+    except Exception:  # noqa: BLE001 - fail closed
+        raise JobError("Security screening unavailable") from None
+    items = [
+        c | {"id": f"web-{'abcdefgh'[i]}", "evidence": integrations.WEB_EVIDENCE}
+        for i, c in enumerate(found["candidates"][:8])
+    ]
+    return rank(budget, destinations, items) | {
+        "source": {
+            "kind": "web",
+            "label": integrations.WEB_EVIDENCE,
+            "model": found["model"],
+            "sources": found["sources"],
+            "search_entry_point": found["search_entry_point"],
+        }
+    }
+
+
+def commit(data: dict, job_id: str, found: dict, now: float) -> None:
     plan = plan_state(data)
     job = find(plan, job_id)
     if not job or job["status"] != "running":
@@ -304,11 +392,13 @@ def commit(
     if now > job["deadline"]:
         job.update(status="failed", error="Timed out")
         return
+    options = found["options"]
     job.update(status="completed", result_count=len(options))
     if not options:
         return
     supersede(plan)
-    plan["action"] = None
+    if not (plan["action"] and plan["action"]["state"] in BUSY):
+        plan["action"] = None
     plan["proposal"] = {
         "id": uuid4().hex,
         "revision": plan["next_revision"],
@@ -317,7 +407,8 @@ def commit(
         "budget_per_person_inr": job["budget_per_person_inr"],
         "destinations": job["destinations"],
         "options": options,
-        "excluded": excluded,
+        "excluded": found["excluded"],
+        "source": found["source"],
         "selected": options[0]["id"],
         "status": "proposed",
         "voters": voters(data),
@@ -326,25 +417,122 @@ def commit(
     plan["next_revision"] += 1
 
 
-def fail(data: dict, job_id: str) -> None:
+def fail(data: dict, job_id: str, error: str = "Research failed") -> None:
     job = find(plan_state(data), job_id)
     if job and job["status"] in ACTIVE_JOB:
-        job.update(status="failed", error="Research failed")
+        job.update(status="failed", error=error)
 
 
 def run(room_id: str, job_id: str, transact: Callable, delay: float) -> None:
     """Background runner. Correctness comes from the commit-time version check."""
+    error = "Research failed"
     try:
         job = transact(room_id, lambda d: claim(d, job_id, time.time()))
         if not job:
             return
         time.sleep(delay)
-        options, excluded = search(job["budget_per_person_inr"], job["destinations"])
-        transact(room_id, lambda d: commit(d, job_id, options, excluded, time.time()))
+        found = research(job["budget_per_person_inr"], job["destinations"])
+        transact(room_id, lambda d: commit(d, job_id, found, time.time()))
+        return
+    except JobError as exc:
+        error = str(exc)
     except Exception:  # noqa: BLE001 - record failure; never leave a job running
-        # If even this write fails, deadline expiry still ends the job.
-        with contextlib.suppress(Exception):
-            transact(room_id, lambda d: fail(d, job_id))
+        log.exception("Research job failed")
+    # If even this write fails, deadline expiry still ends the job.
+    with contextlib.suppress(Exception):
+        transact(room_id, lambda d: fail(d, job_id, error))
+
+
+# ---- 6C: calendar outbox ---------------------------------------------------
+
+
+def claim_action(data: dict, action_id: str, now: float) -> dict | None:
+    """Outbox claim: recheck approval and revision, then mark executing."""
+    plan = plan_state(data)
+    action = plan["action"]
+    if not action or action["id"] != action_id or action["state"] != "queued":
+        return None
+    if not approved_current(plan, action):
+        action["state"] = "superseded"
+        return None
+    action.update(state="executing", deadline=now + JOB_TIMEOUT)
+    return dict(action)
+
+
+def event_body(action: dict) -> dict:
+    preview = action["preview"]
+    end = date.fromisoformat(preview["end_date"]) + timedelta(days=1)  # exclusive
+    return {
+        "id": action["id"],  # stable id: a retry can never create a second event
+        "summary": preview["title"],
+        "description": (
+            f"{preview['destination']}, {preview['nights']} nights, estimated INR "
+            f"{preview['cost_per_person_inr']:,} per person. Created by SamePage "
+            "after unanimous group approval. Prices are estimates, not bookings."
+        ),
+        "start": {"date": preview["start_date"]},
+        "end": {"date": end.isoformat()},
+        "transparency": "transparent",
+    }
+
+
+def deliver(event: dict) -> dict:
+    """Screen the payload, then get-then-insert. Returns the outcome fields."""
+    try:
+        integrations.screen(json.dumps(event))
+    except integrations.ScreeningBlocked as blocked:
+        return {
+            "state": "failed",
+            "error": f"Blocked by security screening ({blocked})",
+        }
+    except Exception:  # noqa: BLE001 - fail closed before any external transfer
+        return {
+            "state": "failed",
+            "error": "Security screening unavailable. Nothing sent.",
+        }
+    try:
+        created = integrations.find_event(event["id"]) or integrations.insert_event(
+            event
+        )
+        return {
+            "state": "completed",
+            "external_event_id": created["id"],
+            "html_link": created.get("htmlLink"),
+        }
+    except Exception:  # noqa: BLE001 - never blindly retry an ambiguous result
+        log.exception("Calendar call failed")
+        return {
+            "state": "reconciliation_required",
+            "error": "Calendar result unknown. Retry checks for the event first.",
+        }
+
+
+def finish_action(data: dict, action_id: str, outcome: dict, now: float) -> None:
+    plan = plan_state(data)
+    action = plan["action"]
+    if not action or action["id"] != action_id or action["state"] != "executing":
+        return
+    action.update(outcome, finished_at=now)
+    if outcome["state"] == "completed":
+        plan["events"] = plan.get("events", [])[-4:] + [
+            {
+                "action_id": action_id,
+                "title": action["preview"]["title"],
+                "external_event_id": outcome["external_event_id"],
+                "html_link": outcome["html_link"],
+            }
+        ]
+
+
+def execute(room_id: str, action_id: str, transact: Callable) -> None:
+    action = transact(room_id, lambda d: claim_action(d, action_id, time.time()))
+    if not action:
+        return
+    outcome = deliver(event_body(action))
+    # If this write fails the action stays executing until its deadline; a retry
+    # then reconciles with get-then-insert.
+    with contextlib.suppress(Exception):
+        transact(room_id, lambda d: finish_action(d, action_id, outcome, time.time()))
 
 
 def snapshot(raw: dict | None, now: float | None = None) -> dict:
@@ -370,5 +558,6 @@ def snapshot(raw: dict | None, now: float | None = None) -> dict:
         else None,
         "proposal": plan["proposal"],
         "action": plan["action"],
-        "source": SOURCE,
+        "events": plan.get("events", []),
+        "source": ((plan["proposal"] or {}).get("source") or {}).get("label", SOURCE),
     }

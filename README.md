@@ -2,8 +2,9 @@
 
 Persistent travel rooms with Firebase anonymous identity, private invitations,
 presence and per-person AI consent; LiveKit human voice; a Gemini Live
-facilitator; a shared decision board; and versioned research, proposals and
-unanimous approval (Phases 0–5 of [the roadmap](ROADMAP.md)).
+facilitator; a shared decision board; versioned research, proposals and
+unanimous approval; and grounded web research, Model Armor screening and one real
+Google Calendar action (Phases 0–6 of [the roadmap](ROADMAP.md)).
 
 ## Run the current app locally
 
@@ -71,8 +72,8 @@ credentials and existing Vertex Gemini configuration used by FastAPI:
 
 1. After the owner confirms a group budget, choose **Research options** under
    **Trip planning**, or ask the AI to "find trip options". Research runs in the
-   background against a **sample inventory with fictional prices**, never live
-   availability. `RESEARCH_DELAY_SECONDS` (default 15, max 60) sets how long it takes.
+   background (see Phase 6 for its sources). `RESEARCH_DELAY_SECONDS` (default 0,
+   max 60) adds an extra delay.
 2. Changing the confirmed budget bumps the requirements version. A job still
    running for the old version finishes as **Stale** and is never applied. The
    current proposal is marked outdated. Preferences and draft entries stay as they are.
@@ -81,9 +82,30 @@ credentials and existing Vertex Gemini configuration used by FastAPI:
    option, which creates a new revision and clears every earlier vote.
 4. Approval is unanimous among the members active when that revision was created.
    Each member chooses **Approve** or **Reject** on the board; the AI cannot vote.
-5. Once approved, the owner can **Prepare calendar preview** and **Confirm preview**.
-   This only records a confirmed preview. No calendar is connected and no external
-   action runs.
+5. Once approved, the owner picks a start date and chooses **Prepare calendar
+   preview**, then **Confirm and create event** (Phase 6).
+
+### Google integrations (Phase 6)
+
+- **Research.** With `GEMINI_RESEARCH_MODEL` set, a job asks Gemini Flash
+  (location `GEMINI_RESEARCH_LOCATION`, default `global`) with Google Search
+  grounding, then extracts structured options in a second call. Options are
+  labelled as **web price estimates, not availability or quotes**; the proposal
+  shows the model, up to five source links and Google's Search suggestions in a
+  sandboxed frame. A model or grounding error falls back to the labelled sample
+  inventory. Without the variable, research uses the sample inventory only.
+- **Screening.** Model Armor (`MODEL_ARMOR_TEMPLATE`) screens board text from the
+  browser and voice before it is saved, research results before they reach the
+  room, and the calendar payload before it is sent. A match blocks the write; an
+  unreachable scanner also blocks it (fail closed). Live audio is not screened.
+- **Calendar.** The backend impersonates `CALENDAR_SERVICE_ACCOUNT` (no key file)
+  and writes only to `CALENDAR_ID`, a dedicated calendar shared with that account
+  ("Make changes to events"). The preview shows the calendar, time zone, all-day
+  dates and "Attendees: none". Confirming creates an outbox record; a worker
+  rechecks approval and revision, then creates one all-day event with no
+  attendees and `sendUpdates=none`. The event ID is the action ID, so a retry
+  first looks the event up and never creates a duplicate. A lost response is
+  shown as **result unknown** and the owner retries.
 
 ### Firebase prerequisites
 
@@ -117,9 +139,9 @@ See [Firebase web setup](https://firebase.google.com/docs/web/setup),
 
 ```sh
 python -m pytest -q
-python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py gemini_turn.py voice_agent.py scripts tests
-python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py gemini_turn.py voice_agent.py scripts tests
-python -m mypy room_api.py decision_board.py planning.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
+python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py gemini_turn.py voice_agent.py scripts tests
+python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py gemini_turn.py voice_agent.py scripts tests
+python -m mypy room_api.py decision_board.py planning.py integrations.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
 cd frontend
 npm run build
 SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 VOICE_SOAK_SECONDS=300 npm test
@@ -164,6 +186,8 @@ SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 AGENT_SMOKE=1 AGENT_TEST_WAV=
 
 `PLAN_SMOKE` needs the backend started with `RESEARCH_DELAY_SECONDS=45`, so the
 spoken budget correction lands while the first research job is still running.
+With Phase 6 configured it also creates **one real all-day event** (no attendees)
+on the demo calendar per run.
 The Playwright-launched Chromium needs macOS microphone permission for the app
 running the tests, even with the fake microphone.
 
@@ -198,6 +222,21 @@ confirmation, correction, an over-budget draft, and persistence after refresh.
   persistent transcripts, and video are disabled.
 - Keep the server bound to loopback for now. Public deployment, rate limits and
   durable account recovery belong to later work.
+- Model Armor uses the template's basic Sensitive Data Protection set. Probes
+  blocked a synthetic card number and a GCP API key but **not** synthetic US SSN,
+  Aadhaar or PAN numbers; covering those needs an advanced SDP inspect template.
+  Screening is text-only and downstream: participants and Gemini Live still hear
+  everything said. Each board write waits for one Model Armor call (about 0.4 s).
+- Web research takes about 7–15 seconds when the Gemini endpoint answers
+  promptly. The endpoint stalls at random (a trivial prompt took 4–53 s), so each
+  Flash call is cut at 25 seconds and retried up to twice; a run with one stall
+  measured 37–56 seconds. A run that fails all retries, or returns no grounded
+  sources, falls back to the labelled sample inventory. Prices are
+  model-extracted estimates from search results, not quotes or availability.
+- Research and calendar workers run in the backend process. A crash mid-call
+  leaves a job or action running until its 240-second deadline; a calendar retry
+  then looks the event up before creating it. Cloud Run needs always-allocated
+  CPU or a durable queue before relying on this (Phase 7).
 
 The separate-device acceptance checks are tracked in [VOICE_CHECK.md](docs/VOICE_CHECK.md).
 
@@ -206,7 +245,10 @@ The separate-device acceptance checks are tracked in [VOICE_CHECK.md](docs/VOICE
 - `app.py`: FastAPI app and `GET /health` (process liveness only).
 - `room_api.py`: authenticated rooms, voice tokens, board and plan endpoints, SSE.
 - `decision_board.py`, `planning.py`: board rules; research jobs, proposals,
-  approvals and action previews. All writes run in the room's Firestore transaction.
+  approvals and the calendar outbox. All writes run in the room's Firestore
+  transaction; external calls run outside it.
+- `integrations.py`: Model Armor screening, grounded Flash research and the
+  impersonated Calendar client.
 - `agent_control.py`, `agent_policy.py`, `voice_agent.py`, `gemini_turn.py`: AI
   dispatch, worker lease, speaker floor and the Gemini Live worker.
 - `config.py`, `scripts/`: provider configuration and diagnostic CLIs.

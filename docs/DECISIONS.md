@@ -418,3 +418,26 @@ Supersedes the Phase 0 decisions to preserve the static demo, its in-memory
 `/api/rooms` routes, the `/diagnostics` page and `sp_live/`. The Firebase rooms,
 voice tests and provider scripts now cover everything they demonstrated. Health
 stays at `/health`; provider checks stay in `scripts/`.
+
+## 2026-12-09 — Phase 6 integrations
+
+- **Calendar API directly, not a connector.** Service-account impersonation (no
+  key file) writing only to a dedicated calendar the user shared. No attendees,
+  because inviting people needs domain-wide delegation and explicit consent.
+- **Outbox with stable event ID.** The action ID is the Calendar event ID, so a
+  retry after an ambiguous failure looks the event up and never duplicates. The
+  claim rechecks approval and revision; the external call runs outside the
+  Firestore transaction. Confirming the preview is the account holder's consent,
+  so the Phase 5 `ready` state became `queued` (no separate execute click).
+- **Fail closed on screening, fall back on research.** A Model Armor match or
+  outage blocks persistence and external transfer. A Flash or grounding error
+  instead falls back to the labelled sample inventory, because the sample is
+  trusted, fixed data and keeps the demo working.
+- **Two Flash calls.** Grounding with a response schema, or with JSON asked for
+  in the prompt, returned no source links, so extraction is a second, tool-free
+  call.
+- **Timeouts.** The Flash endpoint stalls at random, so each call has a 25 s
+  deadline and up to 3 attempts (retrying 408/429/499/5xx and network timeouts;
+  generation is read-only, so retries are safe). Both calls use low thinking.
+  Research and action deadline 240 s.
+  `RESEARCH_DELAY_SECONDS` default is now 0; tests still set 45.

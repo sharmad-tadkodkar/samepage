@@ -17,7 +17,7 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
     !process.env.PLAN_SMOKE,
     "Requires real worker, BOARD_TEST_WAV_DIR and backend RESEARCH_DELAY_SECONDS=45",
   );
-  test.setTimeout(360000);
+  test.setTimeout(600000); // two research jobs with grounded web research
   const browsers: Browser[] = [];
   try {
     const alice = await participant(browsers, "alice", "Plan Alice");
@@ -47,18 +47,20 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
     await speak(bob);
     await confirmBudget(alice, "45,000");
     await expect(alice.getByText(/Requirements version 3\./)).toBeVisible();
+    // Research delay plus grounded web research; the job deadline is 240 s.
     await expect(first).toHaveAttribute("data-job-status", "stale", {
-      timeout: 60000,
+      timeout: 240000,
     });
     await expect(alice.getByRole("article", { name: /^Proposal revision/ })).toHaveCount(0);
 
     await research.click();
     const proposal = bob.getByRole("article", { name: /^Proposal revision/ });
     await expect(proposal).toHaveAttribute("data-proposal-status", "proposed", {
-      timeout: 70000,
+      timeout: 240000, // research delay plus grounded web research
     });
     await expect(proposal).toContainText("Within ₹45,000 per person (requirements version 3)");
-    await expect(proposal).toContainText("Excluded over budget");
+    // Web results when configured, otherwise the labelled sample inventory.
+    await expect(proposal.locator("[data-source-kind]")).toBeVisible();
     const revision = Number(
       (await proposal.getAttribute("aria-label"))!.replace(/\D+/g, ""),
     );
@@ -102,18 +104,24 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
     ).toHaveCount(0);
     await alice.getByRole("button", { name: "Prepare calendar preview" }).click();
     const preview = alice.getByRole("article", { name: "Action preview" });
-    await expect(preview).toContainText("Not connected. No event will be created.");
-    await preview.getByRole("button", { name: "Confirm preview" }).click();
-    await expect(preview).toHaveAttribute("data-action-state", "ready");
+    await expect(preview).toContainText("None. No invitations are sent.");
+    // Creates one real all-day event on the dedicated demo calendar.
+    await preview.getByRole("button", { name: "Confirm and create event" }).click();
+    await expect(preview).toHaveAttribute("data-action-state", "completed", {
+      timeout: 30000,
+    });
 
     await bob.reload();
     await expect(
       bob.getByRole("article", { name: `Proposal revision ${revision + 1}` }),
     ).toHaveAttribute("data-proposal-status", "approved", { timeout: 20000 });
     await expect(bob.getByRole("article", { name: "Action preview" })).toContainText(
-      "External execution is not enabled yet.",
+      "event created",
     );
-    await alice.getByRole("button", { name: "Stop AI", exact: true }).click();
+    // The AI leaves by itself after 120 s without a request, which web research
+    // can exceed here; stop it only if it is still connected.
+    const stop = alice.getByRole("button", { name: "Stop AI", exact: true });
+    if (await stop.isEnabled()) await stop.click({ timeout: 5000 });
   } finally {
     await Promise.all(browsers.map((browser) => browser.close()));
   }

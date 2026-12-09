@@ -20,6 +20,7 @@ from livekit import api as livekit_api
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+import integrations
 import planning
 from config import ConfigurationError, livekit_settings
 from decision_board import BoardAction
@@ -149,7 +150,15 @@ def require_member(data, uid):
 
 
 def change(
-    transaction, document, uid, action, body=None, *, turn_id=None, turn_active=None
+    transaction,
+    document,
+    uid,
+    action,
+    body=None,
+    *,
+    turn_id=None,
+    turn_active=None,
+    calendar=None,
 ):
     data = document.get(transaction=transaction, timeout=10).to_dict()
     if not data:
@@ -178,7 +187,7 @@ def change(
         elif action == "plan":
             if turn_id and (not data["members"][uid]["consent"] or not turn_active()):
                 raise HTTPException(403, "AI turn is no longer authorized.")
-            planning.apply(data, uid, body)
+            planning.apply(data, uid, body, calendar)
     data["revision"] += 1
     transaction.set(document, data)
     return public(document.id, data)
@@ -194,7 +203,11 @@ def transact(fn, room_id, *args, **kwargs):
 
 
 def mutate(room_id, uid, action, body=None, **turn):
-    """Member write; voice tools pass turn_id/turn_active for consent checks."""
+    """Member write; voice tools pass turn_id/turn_active for consent checks.
+    Free text bound for shared room state is screened first (browser and voice)."""
+    text = [getattr(body, f, None) for f in ("destination", "title")]
+    if action == "board" and any(text):
+        integrations.screen_or_raise(" ".join(t for t in text if t))
     return transact(change, room_id, uid, action, body, **turn)
 
 
@@ -267,13 +280,26 @@ def consent(room_id: str, body: Consent, uid: User):
 
 @router.post("/rooms/{room_id}/board")
 def edit_board(room_id: str, body: BoardAction, uid: User):
+    get_room(room_id, uid)  # non-members never reach the scanner
     return mutate(room_id, uid, "board", body)
+
+
+def schedule_action(room_id: str, room: dict) -> None:
+    action = room["plan"]["action"]
+    if action and action["state"] == "queued":
+        # Duplicate submissions are harmless: only one claim can move it to executing.
+        planning.RUNNER.submit(planning.execute, room_id, action["id"], system_mutate)
 
 
 @router.post("/rooms/{room_id}/plan")
 def edit_plan(room_id: str, body: planning.PlanAction, uid: User):
-    room = mutate(room_id, uid, "plan", body)
+    calendar = None
+    if isinstance(body, planning.PrepareAction):
+        get_room(room_id, uid)  # members only reach the calendar check
+        calendar = integrations.describe_calendar()
+    room = mutate(room_id, uid, "plan", body, calendar=calendar)
     schedule_research(room_id, room)
+    schedule_action(room_id, room)
     return room
 
 
