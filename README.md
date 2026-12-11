@@ -4,7 +4,8 @@ Persistent travel rooms with Firebase anonymous identity, private invitations,
 presence and per-person AI consent; LiveKit human voice; a Gemini Live
 facilitator; a shared decision board; versioned research, proposals and
 unanimous approval; and grounded web research, Model Armor screening and one real
-Google Calendar action (Phases 0–6 of [the roadmap](ROADMAP.md)).
+Google Calendar action, deployed on Cloud Run (Phases 0–7 of
+[the roadmap](ROADMAP.md)).
 
 ## Run the current app locally
 
@@ -39,12 +40,46 @@ these configured in ignored local files. Human voice needs no Gemini credentials
 or AI worker. Membership is verified before issuing a five-minute token scoped
 to that room, Firebase user ID, and microphone publishing.
 
-For the required separate-device test, follow [the voice checklist](docs/VOICE_CHECK.md).
-The link-based test needs one shared HTTPS instance, which has not been set up
-yet. Participants will open its invitation link on a computer or phone; they do
-not need local installations. A localhost link is not reachable from another
-device, and a plain HTTP LAN address cannot request microphone access.
-**The separate-device Phase 2 and Phase 3 checks are deferred until HTTPS hosting.**
+For the required separate-device test, follow [the voice checklist](docs/VOICE_CHECK.md)
+using the deployed HTTPS app below. Participants open its invitation link on a
+computer or phone; they need no local installation. A localhost link is not
+reachable from another device, and a plain HTTP LAN address cannot request
+microphone access.
+
+## Deployed app (Cloud Run)
+
+One image, two Cloud Run resources in `us-central1`:
+
+- **`samepage` service:** the built frontend and the FastAPI API on one origin (no
+  CORS). Public URL; every API call still needs Firebase sign-in and room
+  membership. CPU stays allocated while an instance exists, because research and
+  calendar jobs run in background threads after the response. Max 1 instance.
+- **`samepage-worker` worker pool:** the LiveKit voice worker
+  (`python voice_agent.py start`). It makes only outbound connections, so it has
+  no URL. One instance serves the demo.
+
+Each runs as its own service account with only the roles it needs (Firestore,
+Vertex AI, Model Armor; the API can also check Firebase token revocation and
+impersonate the calendar account). The LiveKit key and secret are in Secret
+Manager; no service-account key files exist. Logs are JSON lines with IDs and
+timings only (see `telemetry.py`).
+
+```sh
+scripts/deploy.sh setup       # one-time: APIs, service accounts, roles, secrets, image repo
+scripts/deploy.sh build       # Cloud Build; tags the image with the git commit
+scripts/deploy.sh deploy      # deploy both and allow the URLs in Firebase sign-in
+scripts/deploy.sh worker-on   # start the voice worker before a session
+scripts/deploy.sh worker-off  # stop it afterwards (the AI cannot join while off)
+scripts/deploy.sh always-on   # evaluation period: 1 warm API instance + worker
+scripts/deploy.sh on-demand   # back to scale-to-zero, worker off
+scripts/deploy.sh status
+```
+
+Settings come from `.env`; `frontend/.env.local` (public Firebase web config) is
+baked into the page at build time. `deploy` uses `MIN_INSTANCES` (default 0) and
+`WORKER_INSTANCES` (default 1). Run the live browser tests against the deployment
+with `SAMEPAGE_BASE_URL=<service URL>`; the Phase 5 plan test stays local because
+it needs `RESEARCH_DELAY_SECONDS=45`.
 
 ### Start the AI worker and use the board
 
@@ -142,9 +177,9 @@ See [Firebase web setup](https://firebase.google.com/docs/web/setup),
 
 ```sh
 python -m pytest -q
-python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py gemini_turn.py voice_agent.py scripts tests
-python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py gemini_turn.py voice_agent.py scripts tests
-python -m mypy room_api.py decision_board.py planning.py integrations.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
+python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py scripts tests
+python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py scripts tests
+python -m mypy room_api.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
 cd frontend
 npm run build
 SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 VOICE_SOAK_SECONDS=300 npm test
@@ -233,8 +268,9 @@ creates a real calendar event.
   physical-device quality, mobile browsers and real network outages remain manual
   checks. AI uses only explicitly selected, consented native audio turns. Recording,
   persistent transcripts, and video are disabled.
-- Keep the server bound to loopback for now. Public deployment, rate limits and
-  durable account recovery belong to later work.
+- Locally, keep the server bound to loopback. The deployed app is public but has
+  no rate limits, abuse protection or durable account recovery (anonymous
+  sign-in only); keep the URL to the demo group.
 - Model Armor uses the template's basic Sensitive Data Protection set. Probes
   blocked a synthetic card number and a GCP API key but **not** synthetic US SSN,
   Aadhaar or PAN numbers; covering those needs an advanced SDP inspect template.
@@ -252,14 +288,19 @@ creates a real calendar event.
   model-extracted estimates from search results, not quotes or availability.
 - Research and calendar workers run in the backend process. A crash mid-call
   leaves a job or action running until its 240-second deadline; a calendar retry
-  then looks the event up before creating it. Cloud Run needs always-allocated
-  CPU or a durable queue before relying on this (Phase 7).
+  then looks the event up before creating it. On Cloud Run the service keeps CPU
+  allocated while an instance exists; an instance shut down mid-job (scale-in or
+  a new revision) has the same effect as a crash. A durable queue is not built.
+  Voice-started research runs in the worker pool process instead.
 
 The separate-device acceptance checks are tracked in [VOICE_CHECK.md](docs/VOICE_CHECK.md).
 
 ## Layout
 
-- `app.py`: FastAPI app and `GET /health` (process liveness only).
+- `app.py`: FastAPI app, `GET /health` (process liveness only), and the built
+  frontend when `frontend/dist` exists (the deployed image).
+- `telemetry.py`: JSON log events (IDs, states, timings; no content).
+- `Dockerfile`, `.gcloudignore`, `scripts/deploy.sh`: Cloud Run image and deployment.
 - `room_api.py`: authenticated rooms, voice tokens, board and plan endpoints, SSE.
 - `decision_board.py`, `planning.py`: board rules; research jobs, proposals,
   approvals and the calendar outbox. All writes run in the room's Firestore

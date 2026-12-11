@@ -756,3 +756,48 @@ developer's ADC identity. The user created the dedicated "SamePage demo" calenda
 - Drive read integration (optional) not built.
 
 **Next:** Phase 7, deployment and delivery, on the user's instruction.
+
+## Phase 7 — 2026-12-11 (deployment, in progress)
+
+### Deployed
+- One image (Cloud Build, Artifact Registry `us-central1/samepage`), two Cloud
+  Run resources: service `samepage` (frontend + API, same origin, public URL,
+  CPU always allocated while an instance exists, max 1 instance, min 0) and
+  worker pool `samepage-worker` (LiveKit voice worker, 2 vCPU / 4 GiB, manual
+  instance count). URL: https://samepage-352001352273.us-central1.run.app
+- Service accounts `samepage-api` (Firestore, Vertex AI, Model Armor, Firebase
+  Auth viewer for revocation checks, token creator on `samepage-calendar` only)
+  and `samepage-worker` (Firestore, Vertex AI, Model Armor). LiveKit key and
+  secret in Secret Manager, readable only by those two accounts. No key files.
+- Both run.app hosts added to Firebase Authentication authorized domains.
+- Uptime: on demand (`scripts/deploy.sh worker-on|worker-off`); `always-on`
+  for the evaluation period.
+
+### Code
+- `app.py` serves `frontend/dist` when present; `Dockerfile`, `.gcloudignore`,
+  `scripts/deploy.sh`.
+- `telemetry.py`: JSON log events with IDs, states, counts and timings only:
+  `research_job` (status incl. `stale`, source, seconds), `web_research` (model,
+  tokens, sources), `calendar_action` (state), worker `turn_first_audio`
+  (worker-side commit → first generated frame), `turn_cancelled`, `ai_session`
+  (Gemini Live token totals). 2 new tests (63 total).
+- Voice instructions no longer say research uses fictional sample prices.
+- Playwright: `SAMEPAGE_BASE_URL` targets a deployment (no local servers).
+
+### Verification (deployed, 2026-12-11)
+- Live browser suite against the deployed URL: **5 passed, 1 skipped** in
+  3.9 min (rooms, voice with three clients, Gemini Live agent, spoken board,
+  foundation; the plan test is local-only because it needs a 45 s research
+  delay). Agent test, one sample: first decoded audio 1,900 ms after commit
+  (client polling upper bound), interruption visible in UI 831 ms.
+- Worker telemetry in Cloud Logging for that run: first generated audio
+  913–1,114 ms after commit (4 turns, worker clock).
+- API script with two anonymous users: web research completed in 10.4 s
+  (3 options, 3 source links, 848 Flash tokens), unanimous approval, calendar
+  preview read "SamePage demo" via impersonation. Not confirmed: no event created.
+- Request logs: only expected 401/403s (unauthenticated probe, non-member checks).
+
+### Not done yet
+- Separate-device test with real people and microphones (docs/VOICE_CHECK.md).
+- Latency p50/p95 with a recorded sample size; cost from actual billing.
+- Demo script, video and submission material.

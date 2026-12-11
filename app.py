@@ -1,8 +1,13 @@
-from fastapi import FastAPI
+from pathlib import Path
 
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+import telemetry
 from agent_control import router as agent_router
 from room_api import router as room_router
 
+telemetry.configure()
 app = FastAPI(title="SamePage")
 app.include_router(room_router)
 app.include_router(agent_router)
@@ -12,3 +17,10 @@ app.include_router(agent_router)
 async def health() -> dict[str, str]:
     """Local process health only; does not claim provider readiness."""
     return {"status": "ok"}
+
+
+# The deployed image serves the built frontend from the same origin as the API,
+# so no CORS policy is needed. Local development uses the Vite dev server instead.
+FRONTEND = Path(__file__).parent / "frontend" / "dist"
+if FRONTEND.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

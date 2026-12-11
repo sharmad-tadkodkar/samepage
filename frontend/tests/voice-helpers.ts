@@ -6,6 +6,7 @@ import {
   type BrowserContext,
   type Page,
 } from "@playwright/test";
+import { BASE_URL } from "./base-url";
 
 type Storage = Awaited<ReturnType<BrowserContext["storageState"]>>;
 
@@ -23,7 +24,7 @@ export async function voiceBrowser(
   });
   browsers.push(browser);
   return browser.newContext({
-    baseURL: "http://127.0.0.1:5173",
+    baseURL: BASE_URL,
     permissions: ["microphone"],
     storageState,
   });

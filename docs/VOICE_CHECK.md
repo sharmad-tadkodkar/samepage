@@ -1,41 +1,38 @@
 # Phase 2 real-device voice acceptance
 
-Status: **DEFERRED by user instruction — run after shared HTTPS cloud hosting.**
-No human hearing or separate-device result has been recorded. The user authorized
-Phase 3 to proceed with this acceptance check still pending.
+Status: **Ready to run — shared HTTPS instance deployed (Phase 7, 2026-12-11).**
+No human hearing or separate-device result has been recorded yet.
 Automated synthetic audio is separate evidence, not a substitute for this check.
-On 2026-12-05, the real Firebase/LiveKit browser suite passed (5 tests, 1 optional
-Phase 0 test skipped), including 60 audio-energy checks over 301 seconds, three
-clients, mute/speaker checks, signaling reconnect and leave/rejoin cleanup.
+On 2026-12-05, the real Firebase/LiveKit browser suite passed locally, including
+60 audio-energy checks over 301 seconds, three clients, mute/speaker checks,
+signaling reconnect and leave/rejoin cleanup. On 2026-12-11 the same suite passed
+against the deployed instance (5 passed, 1 local-only planning test skipped).
 
 ## Setup
 
-**Prerequisite pending: one shared HTTPS test instance and its invitation link.**
-The current app runs only on localhost; no shared test URL is available yet.
-Setting up that instance is a separate preparation step, not something each
-participant must do. Do not attempt the device test with the localhost link.
+**Shared app URL: https://samepage-352001352273.us-central1.run.app**
 
-Once the shared instance is ready, use headphones and two separate devices
-(for example, a computer and a phone), then add a third participant/device.
-Each participant opens the shared invitation in their browser and grants
-microphone access. Participants do not install the app, run a backend, configure
-ADC, or receive server credentials. A second profile on the same computer does
+The app and its authenticated API are served together from one Cloud Run service
+over trusted HTTPS; Firebase sign-in is authorized for this origin. Participants
+do not install anything, run a backend, configure ADC or receive credentials.
+
+Use headphones and two separate devices (for example, a computer and a phone),
+then add a third participant/device. A second profile on the same computer does
 not replace the separate-device check.
 
-The shared instance must serve the app and authenticated API over trusted HTTPS,
-use the configured Firebase/LiveKit projects, and support authentication from its
-hosted origin. Keep server credentials on the server and the legacy demo API out
-of the shared test surface. An ordinary HTTP LAN URL cannot provide the required
-microphone access. No shared deployment has been performed by this doc update.
+The operator controls the AI voice worker (it is off by default to save cost):
 
-## How participants will join by link
+- `scripts/deploy.sh worker-off` for step 9 below (voice without the AI worker).
+- `scripts/deploy.sh worker-on` for the Phase 3 addendum; wait about a minute.
+- `scripts/deploy.sh worker-off` again when testing ends.
+- `scripts/deploy.sh status` shows both.
 
-These steps become usable only after the shared HTTPS app URL is provided.
-There is no working shared URL to copy from this document today. Changing
-`http://127.0.0.1:5173` to `https://` does not make the app accessible remotely.
+The first visit after an idle spell may take a few seconds (scale to zero).
 
-1. On the first computer, open the provided HTTPS app URL in a browser. Enter
-   **Your display name**, then choose **Create room**.
+## How participants join by link
+
+1. On the first computer, open the shared app URL. Enter **Your display name**,
+   then choose **Create room**.
 2. Copy the entire value from the **Invitation link** field inside the room.
    Do not copy the address bar: it omits the invitation secret after room creation.
    Save this field's value before refreshing; it is shown only when creating the
@@ -49,23 +46,6 @@ There is no working shared URL to copy from this document today. Changing
    select it. Confirm that you can hear one another.
 5. Send the same saved invitation link to the third participant and repeat steps
    3–4. Continue with the acceptance checks below.
-
-## Hosting preparation still required
-
-This work is done once for the shared test environment, not on participants'
-phones or computers. Before handing over a link, the environment operator must:
-
-- Host the built frontend and authenticated backend behind one trusted HTTPS
-  origin, with `/api/v1` requests and room event streams reaching the backend.
-- Configure the existing Firebase project, backend credentials and LiveKit server
-  credentials; verify Firebase authentication works from the hosted origin.
-- Keep server credentials private and exclude the unauthenticated legacy demo API
-  from public access.
-- Verify the hosted room creation, invitation and voice flow, then provide the
-  actual HTTPS app URL and any access instructions here or in the chat.
-
-**Shared app URL: not provisioned.** These are outstanding setup tasks, not a
-claim that a deployment exists. The manual device test is blocked on this setup.
 
 ## Five-minute script
 
@@ -85,9 +65,9 @@ claim that a deployment exists. The manual device test is blocked on this setup.
 8. Briefly interrupt one device's network, restore it, and check **Voice
    reconnecting…** / recovery (or visible disconnection plus successful manual
    rejoin). Confirm no duplicate audio. Leaving the room must also stop audio.
-9. The test environment operator verifies that no agent worker is running and no
-   Gemini configuration is enabled on the server. Participants confirm human
-   audio remains functional and the AI status stays disconnected.
+9. With the worker off (`scripts/deploy.sh worker-off`), participants confirm
+   human audio remains functional. If someone selects **Start AI**, the status
+   shows **AI disconnected — waiting for worker** and human voice is unaffected.
 
 ## Record actual results
 
@@ -109,10 +89,19 @@ observations are recorded.
 
 ## Phase 3 separate-device addendum
 
-On the shared HTTPS instance with the Gemini worker enabled, both participants
-join voice. One participant enables consent and starts AI, then uses Talk to AI
-and Send turn to ask a travel question. Confirm both devices hear the reply.
-Interrupt while it is speaking and check that both devices stop hearing AI.
-Withdraw consent during a new listening turn and confirm AI stops while human
-conversation continues. Record devices, observed response and interruption
-latency, and any echo or network issues. This check is deferred until hosting.
+Run `scripts/deploy.sh worker-on` first. Both participants join voice. One
+participant ticks **Allow AI listening when available** (under **AI listening
+consent**), selects **Start AI**, then **Talk to AI**, waits for listening, asks
+a travel question and selects **Send turn**. Confirm both devices hear the reply.
+Select **Interrupt AI** while it is speaking and check that both devices stop
+hearing AI. Untick consent during a new listening turn and confirm AI stops while
+human conversation continues. Finish with **Stop AI**. Record devices, observed
+response and interruption latency, and any echo or network issues.
+
+Optional spoken-board check (Phases 4–6): in separate turns, say a preferred
+destination, then an exact budget in rupees per person. Confirm the board shows
+the preference and a pending budget suggestion (AI never confirms it). After the
+group confirms the budget on the board, ask AI to find options: it should say
+research started, and web estimates appear on the board later (they are not
+quotes). Ask what the group has recorded and check AI reads the board without
+claiming agreement.

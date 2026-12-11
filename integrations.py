@@ -171,6 +171,10 @@ def web_research(budget: int, destinations: list[str]) -> dict:
         # Google requires showing its Search suggestions with grounded results.
         "search_entry_point": (entry.rendered_content or "")[:20000] if entry else "",
         "model": model,
+        "tokens": sum(
+            (r.usage_metadata.total_token_count or 0) if r.usage_metadata else 0
+            for r in (found, extracted)
+        ),
     }
 
 

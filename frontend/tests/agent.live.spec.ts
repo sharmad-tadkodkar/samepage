@@ -1,4 +1,5 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
+import { BASE_URL } from "./base-url";
 
 async function agentEnergy(page: Page, human = false) {
   return page.evaluate(async (human) => {
@@ -53,7 +54,7 @@ test("Phase 3: real Gemini audio, explicit floor, interruption, consent and huma
     const pages: Page[] = [];
     for (const name of ["AI Alice", "AI Bob"]) {
       const context = await browser.newContext({
-        baseURL: "http://127.0.0.1:5173",
+        baseURL: BASE_URL,
         permissions: ["microphone"],
       });
       await context.addInitScript(() => {

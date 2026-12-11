@@ -444,3 +444,23 @@ stays at `/health`; provider checks stay in `scripts/`.
   generation is read-only, so retries are safe). Both calls use low thinking.
   Research and action deadline 240 s.
   `RESEARCH_DELAY_SECONDS` default is now 0; tests still set 45.
+
+## 2026-12-11 — Phase 7 deployment on Cloud Run
+
+- **Worker pool for the voice worker.** The LiveKit worker makes only outbound
+  connections and serves no HTTP, which is what Cloud Run worker pools are for.
+  LiveKit Cloud agent hosting was rejected: it would need a Google
+  service-account key file stored outside Google Cloud.
+- **One service for frontend and API.** FastAPI serves the built frontend, so the
+  browser talks to one origin and no CORS policy exists.
+- **CPU always allocated, max 1 instance.** Research and calendar jobs run in
+  background threads after the HTTP response, so CPU must not be throttled. One
+  instance matches the single-worker MVP; Firestore transactions still guard
+  every state change. An instance stopped mid-job behaves like a crash (job
+  expires at its deadline; calendar retry reconciles first).
+- **Least privilege, keyless.** Separate service accounts for API and worker;
+  only the API can impersonate the calendar account. Secrets in Secret Manager.
+- **Uptime on demand.** Min 0 API instances and the worker off between sessions;
+  `always-on` keeps one of each for the evaluation period.
+- **Telemetry as JSON log lines** (Cloud Logging), not a metrics backend: IDs,
+  states, counts and timings only, no transcripts, board text or prompts.

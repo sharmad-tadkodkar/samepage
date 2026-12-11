@@ -32,6 +32,7 @@ from livekit.plugins import google
 from pydantic import ValidationError
 
 import room_api
+import telemetry
 from agent_control import AGENT_ID, AGENT_NAME, authorize, lease
 from agent_policy import Floor
 from config import gemini_settings
@@ -50,8 +51,8 @@ Use record_preference for an unambiguous first-person preferred destination, inc
 Use propose_constraint for a clear suggested per-person budget with an exact INR amount. Keep all discussed budgets pending until a human confirms on the board. Do not convert currencies or total group costs into per-person values.
 Ask a clarification for ambiguous destinations, amounts, units, currency, or speakers. Take no write action when unsure. Use get_room_context when asked about existing board state.
 Confirm a board write aloud only after the tool reports success, and distinguish personal preferences and pending suggestions from confirmed constraints.
-Use start_research when the speaker asks you to find or research trip options. It returns at once; say research has started and results will appear on the board. Results come from a sample inventory with fictional prices, never live availability.
-You cannot book, browse the web, approve proposals or perform external actions. Approval needs every member to approve on the board. Say so when asked.
+Use start_research when the speaker asks you to find or research trip options. It returns at once; say research has started and results will appear on the board. Results are web price estimates from Google Search, or a labelled sample inventory if web research is unavailable; never quotes or live availability.
+You cannot book, browse the web yourself, approve proposals or perform external actions. Approval needs every member to approve on the board; only then can the room owner add the trip to the group calendar there. Say so when asked.
 No greeting or unsolicited turn. Never read internal participant identifiers aloud.
 """
 
@@ -137,7 +138,7 @@ class Facilitator(Agent):
 
     @function_tool()
     async def start_research(self, context: RunContext) -> dict:
-        """Start background research for trip options when the selected speaker asks to find options. Requires a confirmed group budget. Returns immediately with a job ID; results appear on the board later. Results use fictional sample prices, not live availability."""
+        """Start background research for trip options when the selected speaker asks to find options. Requires a confirmed group budget. Returns immediately with a job ID; results appear on the board later. Results are web price estimates (or a labelled sample), not quotes or live availability."""
         room = await self.write("plan", StartResearch())
         job = room["plan"]["active_job"]
         if not job:
@@ -199,8 +200,17 @@ class Facilitator(Agent):
             ) and self.controller.floor.state in {"processing", "speaking"}:
                 if not self.controller.first_audio:
                     self.controller.first_audio = time.monotonic()
-                    self.controller.telemetry["response_egress_ms"] = round(
+                    egress = round(
                         (self.controller.first_audio - self.controller.committed) * 1000
+                    )
+                    self.controller.telemetry["response_egress_ms"] = egress
+                    # Worker-side: turn commit to first generated audio frame.
+                    telemetry.event(
+                        log,
+                        "turn_first_audio",
+                        room_id=self.controller.room_id,
+                        generation=self.generation,
+                        response_egress_ms=egress,
                     )
                 yield frame
 
@@ -306,6 +316,13 @@ class Controller:
         await self.close_turn()
         self.floor.state = state
         self.telemetry["interrupt_ms"] = round((time.monotonic() - start) * 1000)
+        telemetry.event(
+            log,
+            "turn_cancelled",
+            room_id=self.room_id,
+            reason=state,
+            cancel_ms=self.telemetry["interrupt_ms"],
+        )
         self.last_action = time.monotonic()
         await self.announce()
 
@@ -553,7 +570,9 @@ async def entrypoint(ctx: JobContext):
             await asyncio.to_thread(
                 lease, controller.room_id, controller.lease_owner, release=True
             )
-        log.info("AI session summary %s", json.dumps(controller.telemetry))
+        telemetry.event(
+            log, "ai_session", room_id=controller.room_id, **controller.telemetry
+        )
         ctx.shutdown(reason="AI stopped or idle")
 
 

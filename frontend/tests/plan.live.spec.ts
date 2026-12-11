@@ -1,4 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { DEPLOYED } from "./base-url";
 import { changeSpeech, participant, speak } from "./voice-helpers";
 
 async function confirmBudget(owner: Page, amount: string) {
@@ -14,8 +15,8 @@ async function confirmBudget(owner: Page, amount: string) {
 
 test("Phase 5: spoken correction makes running research stale; revised proposal needs unanimous approval", async () => {
   test.skip(
-    !process.env.PLAN_SMOKE,
-    "Requires real worker, BOARD_TEST_WAV_DIR and backend RESEARCH_DELAY_SECONDS=45",
+    !process.env.PLAN_SMOKE || DEPLOYED,
+    "Requires real worker, BOARD_TEST_WAV_DIR and a local backend with RESEARCH_DELAY_SECONDS=45",
   );
   test.setTimeout(600000); // two research jobs with grounded web research
   const browsers: Browser[] = [];

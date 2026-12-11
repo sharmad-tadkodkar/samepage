@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from pydantic import Field
 
 import integrations
+import telemetry
 from decision_board import Board, Constraint, Input, Preference, Revision
 
 log = logging.getLogger("samepage.planning")
@@ -348,6 +349,7 @@ def research(budget: int, destinations: list[str]) -> dict:
     Web results reach the room only after Model Armor screening."""
     if not integrations.research_enabled():
         return sample(budget, destinations)
+    started = time.monotonic()
     try:
         found = integrations.web_research(budget, destinations)
     except Exception:  # noqa: BLE001 - model/grounding error: keep a working demo
@@ -364,6 +366,15 @@ def research(budget: int, destinations: list[str]) -> dict:
         raise JobError(f"Blocked by security screening ({blocked})") from None
     except Exception:  # noqa: BLE001 - fail closed
         raise JobError("Security screening unavailable") from None
+    telemetry.event(
+        log,
+        "web_research",
+        model=found["model"],
+        tokens=found.get("tokens"),
+        candidates=len(found["candidates"]),
+        sources=len(found["sources"]),
+        seconds=round(time.monotonic() - started, 1),
+    )
     items = [
         c | {"id": f"web-{'abcdefgh'[i]}", "evidence": integrations.WEB_EVIDENCE}
         for i, c in enumerate(found["candidates"][:8])
@@ -379,22 +390,23 @@ def research(budget: int, destinations: list[str]) -> dict:
     }
 
 
-def commit(data: dict, job_id: str, found: dict, now: float) -> None:
+def commit(data: dict, job_id: str, found: dict, now: float) -> str | None:
+    """Apply a finished job's result; returns the job's final status."""
     plan = plan_state(data)
     job = find(plan, job_id)
     if not job or job["status"] != "running":
-        return
+        return None
     job["finished_at"] = now
     if job["intent_version"] != plan["intent_version"]:
         job["status"] = "stale"  # never applied to the current proposal
-        return
+        return "stale"
     if now > job["deadline"]:
         job.update(status="failed", error="Timed out")
-        return
+        return "failed"
     options = found["options"]
     job.update(status="completed", result_count=len(options))
     if not options:
-        return
+        return "completed"
     supersede(plan)
     if not (plan["action"] and plan["action"]["state"] in BUSY):
         plan["action"] = None
@@ -414,6 +426,7 @@ def commit(data: dict, job_id: str, found: dict, now: float) -> None:
         "votes": {},
     }
     plan["next_revision"] += 1
+    return "completed"
 
 
 def fail(data: dict, job_id: str, error: str = "Research failed") -> None:
@@ -424,19 +437,39 @@ def fail(data: dict, job_id: str, error: str = "Research failed") -> None:
 
 def run(room_id: str, job_id: str, transact: Callable, delay: float) -> None:
     """Background runner. Correctness comes from the commit-time version check."""
-    error = "Research failed"
+    error, started = "Research failed", time.monotonic()
     try:
         job = transact(room_id, lambda d: claim(d, job_id, time.time()))
         if not job:
             return
         time.sleep(delay)
         found = research(job["budget_per_person_inr"], job["destinations"])
-        transact(room_id, lambda d: commit(d, job_id, found, time.time()))
+        status = transact(room_id, lambda d: commit(d, job_id, found, time.time()))
+        telemetry.event(
+            log,
+            "research_job",
+            room_id=room_id,
+            job_id=job_id,
+            intent_version=job["intent_version"],
+            status=status,  # "stale" counts results discarded after a change
+            source=found["source"]["kind"],
+            options=len(found["options"]),
+            seconds=round(time.monotonic() - started, 1),
+        )
         return
     except JobError as exc:
         error = str(exc)
     except Exception:  # noqa: BLE001 - record failure; never leave a job running
         log.exception("Research job failed")
+    telemetry.event(
+        log,
+        "research_job",
+        room_id=room_id,
+        job_id=job_id,
+        status="failed",
+        error=error,
+        seconds=round(time.monotonic() - started, 1),
+    )
     # If even this write fails, deadline expiry still ends the job.
     with contextlib.suppress(Exception):
         transact(room_id, lambda d: fail(d, job_id, error))
@@ -527,7 +560,16 @@ def execute(room_id: str, action_id: str, transact: Callable) -> None:
     action = transact(room_id, lambda d: claim_action(d, action_id, time.time()))
     if not action:
         return
+    started = time.monotonic()
     outcome = deliver(event_body(action))
+    telemetry.event(
+        log,
+        "calendar_action",
+        room_id=room_id,
+        action_id=action_id,
+        state=outcome["state"],
+        seconds=round(time.monotonic() - started, 1),
+    )
     # If this write fails the action stays executing until its deadline; a retry
     # then reconciles with get-then-insert.
     with contextlib.suppress(Exception):

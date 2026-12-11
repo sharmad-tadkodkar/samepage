@@ -2,6 +2,7 @@ import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect, test, type Page } from "@playwright/test";
+import { BASE_URL } from "./base-url";
 
 declare global {
   interface Window {
@@ -111,7 +112,7 @@ test("real LiveKit audio: three clients, receive energy, mute, denial, rejoin an
     const contexts = await Promise.all(
       [0, 1, 2].map(() =>
         browser.newContext({
-          baseURL: "http://127.0.0.1:5173",
+          baseURL: BASE_URL,
           permissions: ["microphone"],
         }),
       ),
