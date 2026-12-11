@@ -4,6 +4,7 @@ the backend with ADC; no credentials reach the browser."""
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import google.auth
@@ -62,6 +63,15 @@ def screen(text: str, *, model_output: bool = False) -> None:
                 if '"MATCH_FOUND"' in json.dumps(value)  # not NO_MATCH_FOUND
             )
         )
+
+
+def screen_each(texts: list[str], *, model_output: bool = False) -> None:
+    """Screen each field on its own, in parallel. An injected package name that
+    Model Armor blocks alone passed when screened inside JSON or a longer line."""
+    unique = sorted({text for text in texts if text.strip()})
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for _ in pool.map(lambda text: screen(text, model_output=model_output), unique):
+            pass  # iterating re-raises the first block or outage
 
 
 def screen_or_raise(text: str, *, model_output: bool = False) -> None:

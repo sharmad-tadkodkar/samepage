@@ -96,8 +96,11 @@ credentials and existing Vertex Gemini configuration used by FastAPI:
   inventory. Without the variable, research uses the sample inventory only.
 - **Screening.** Model Armor (`MODEL_ARMOR_TEMPLATE`) screens board text from the
   browser and voice before it is saved, research results before they reach the
-  room, and the calendar payload before it is sent. A match blocks the write; an
-  unreachable scanner also blocks it (fail closed). Live audio is not screened.
+  room, and the calendar payload before it is sent. Research and calendar text is
+  screened field by field (names, destinations, source titles, event title and
+  description), because injected text inside JSON or a longer line was missed. A
+  match blocks the write; an unreachable scanner also blocks it (fail closed).
+  Live audio is not screened.
 - **Calendar.** The backend impersonates `CALENDAR_SERVICE_ACCOUNT` (no key file)
   and writes only to `CALENDAR_ID`, a dedicated calendar shared with that account
   ("Make changes to events"). The preview shows the calendar, time zone, all-day
@@ -194,6 +197,16 @@ running the tests, even with the fake microphone.
 The board check uses three clear inputs and an ambiguous fourth, plus owner
 confirmation, correction, an over-budget draft, and persistence after refresh.
 
+### Feature notebooks
+
+`test_notebooks/` holds four Jupyter notebooks for inspecting features by hand:
+grounded research (latency and answer quality), the planning state machine,
+Model Armor screening, and the calendar outbox. Run them with
+`.venv/bin/jupyter lab test_notebooks/`. Notebook 2 is fully offline; the others
+call Gemini, Model Armor or Calendar as each says at the top. Mocks are labelled,
+rooms are in memory (no Firestore), and only the opt-in last cell of notebook 4
+creates a real calendar event.
+
 ### Boundaries and limitations
 
 - Rooms currently hold at most 12 durable member records, including departed
@@ -226,7 +239,11 @@ confirmation, correction, an over-budget draft, and persistence after refresh.
   blocked a synthetic card number and a GCP API key but **not** synthetic US SSN,
   Aadhaar or PAN numbers; covering those needs an advanced SDP inspect template.
   Screening is text-only and downstream: participants and Gemini Live still hear
-  everything said. Each board write waits for one Model Armor call (about 0.4 s).
+  everything said. Each board write waits for one Model Armor call (about 0.4 s);
+  field-by-field research screening adds about 1–3 s per run.
+- The injection detector is a heuristic: in probes, 2 of 6 injected package names
+  passed even when screened alone. Retrieved text still cannot vote, approve or
+  create an event; those need the owner and every voter.
 - Web research takes about 7–15 seconds when the Gemini endpoint answers
   promptly. The endpoint stalls at random (a trivial prompt took 4–53 s), so each
   Flash call is cut at 25 seconds and retried up to twice; a run with one stall
@@ -253,6 +270,7 @@ The separate-device acceptance checks are tracked in [VOICE_CHECK.md](docs/VOICE
   dispatch, worker lease, speaker floor and the Gemini Live worker.
 - `config.py`, `scripts/`: provider configuration and diagnostic CLIs.
 - `frontend/`: React/TypeScript/Vite app and Playwright tests.
+- `test_notebooks/`: hand-run feature notebooks and their in-memory room helper.
 
 Python dependencies are pinned in `requirements*.txt` (inputs in `requirements*.in`;
 refresh with `uv pip compile`). Frontend versions are exact, with `package-lock.json`.

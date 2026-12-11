@@ -430,7 +430,10 @@ stays at `/health`; provider checks stay in `scripts/`.
   Firestore transaction. Confirming the preview is the account holder's consent,
   so the Phase 5 `ready` state became `queued` (no separate execute click).
 - **Fail closed on screening, fall back on research.** A Model Armor match or
-  outage blocks persistence and external transfer. A Flash or grounding error
+  outage blocks persistence and external transfer. Downstream text is screened
+  field by field, not as one JSON document: the detector missed an injected
+  package name inside JSON or a longer line but caught it alone. It is still a
+  heuristic, so no retrieved text can trigger a vote, approval or action. A Flash or grounding error
   instead falls back to the labelled sample inventory, because the sample is
   trusted, fixed data and keeps the demo working.
 - **Two Flash calls.** Grounding with a response schema, or with JSON asked for

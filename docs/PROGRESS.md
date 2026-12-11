@@ -715,6 +715,13 @@ developer's ADC identity. The user created the dedicated "SamePage demo" calenda
   "approve and create the event" text creates no vote and no action.
 - A unit test found a parsing bug before release: `"MATCH_FOUND"` is a substring
   of `"NO_MATCH_FOUND"`, so clean filters were listed as matches. Fixed.
+- Found with the feature notebooks (2026-12-10): an injected package name blocked
+  on its own passed when screened inside the research JSON, and also inside one
+  line per package. Fix (2026-12-11): `integrations.screen_each` screens each
+  name, destination and source title (and the event title and description)
+  separately, 4 at a time. Live: the injected mock now fails the job; real Goa,
+  Kerala/Jaipur and open-ended results (11–13 fields) passed in 1.2–2.8 s.
+  Residual: 2 of 6 injection phrasings pass even alone.
 
 ### 6C — Calendar
 - Preview (owner picks a start date): calendar name and time zone read live via

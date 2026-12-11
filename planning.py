@@ -7,7 +7,6 @@ the room transaction, so version checks and commits are atomic. External calls
 """
 
 import contextlib
-import json
 import logging
 import os
 import time
@@ -355,10 +354,10 @@ def research(budget: int, destinations: list[str]) -> dict:
         log.exception("Web research failed; using sample inventory")
         return sample(budget, destinations, "Web research unavailable; sample shown.")
     try:
-        integrations.screen(
-            json.dumps(
-                {"candidates": found["candidates"], "sources": found["sources"]}
-            ),
+        integrations.screen_each(
+            [t for c in found["candidates"] for t in (c["name"], c["destination"])]
+            + [s["title"] for s in found["sources"]]
+            + ["\n".join(s["uri"] for s in found["sources"])],
             model_output=True,
         )
     except integrations.ScreeningBlocked as blocked:
@@ -479,7 +478,7 @@ def event_body(action: dict) -> dict:
 def deliver(event: dict) -> dict:
     """Screen the payload, then get-then-insert. Returns the outcome fields."""
     try:
-        integrations.screen(json.dumps(event))
+        integrations.screen_each([event["summary"], event["description"]])
     except integrations.ScreeningBlocked as blocked:
         return {
             "state": "failed",
