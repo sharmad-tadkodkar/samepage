@@ -33,7 +33,8 @@ The first visit after an idle spell may take a few seconds (scale to zero).
 
 1. On the first computer, open the shared app URL. Enter **Your display name**,
    then choose **Create room**.
-2. Copy the entire value from the **Invitation link** field inside the room.
+2. Copy the entire value from the **Invitation link** field. It is in the **Invite**
+   popover at the top of the room, which opens by itself right after creation.
    Do not copy the address bar: it omits the invitation secret after room creation.
    Save this field's value before refreshing; it is shown only when creating the
    room. Send it privately to the other participant, for example through a message.
@@ -50,24 +51,28 @@ The first visit after an idle spell may take a few seconds (scale to zero).
 ## Five-minute script
 
 1. Alice opens the shared HTTPS app, creates a room and shares the full invitation
-   privately. Bob opens it on a separate device. Confirm both names appear.
+   privately. Bob opens it on a separate device. Confirm both names appear under
+   **People** (the avatar button in the top bar).
 2. Both choose **Join voice** and allow microphone access. Confirm each hears the
    other clearly in both directions. Record devices, browsers and network type.
-3. Speak one at a time; confirm the correct name shows **speaking**. Talk normally
+3. Speak one at a time; confirm the speaker's avatar in the bottom dock pulses
+   (hover shows the name; screen readers hear "speaking"). Talk normally
    for five minutes, noting dropped audio, echo, clipping or unexpected disconnects.
-4. Alice chooses **Mute microphone**. Bob should stop hearing Alice; Alice must
-   still hear Bob. Confirm the roster reports Alice muted, then unmute.
-5. Alice leaves voice and rejoins. Confirm one audio stream per person, no echo
+4. Alice chooses the microphone button in the dock (**Mute microphone**). Bob should
+   stop hearing Alice; Alice must still hear Bob. Confirm Alice's avatar shows the red
+   muted dot, then unmute.
+5. Alice leaves voice and rejoins with the same button (**Leave voice** / **Join voice**). Confirm one audio stream per person, no echo
    from duplicate playback, and the microphone indicator ends on leave.
 6. Add Charlie on a third device and verify all three can hear one another.
 7. Deny microphone permission in a fresh browser profile. Confirm a visible error
-   and that the room board remains usable. Allow permission and retry.
+   and that the room remains usable (People, Plan page). The decision board stays
+   hidden until that person joins voice, by design. Allow permission and retry.
 8. Briefly interrupt one device's network, restore it, and check **Voice
    reconnecting…** / recovery (or visible disconnection plus successful manual
    rejoin). Confirm no duplicate audio. Leaving the room must also stop audio.
 9. With the worker off (`scripts/deploy.sh worker-off`), participants confirm
-   human audio remains functional. If someone selects **Start AI**, the status
-   shows **AI disconnected — waiting for worker** and human voice is unaffected.
+   human audio remains functional. If the host turns Pip on, the chip shows Pip
+   on but Pip never joins the call, and human voice is unaffected.
 
 ## Record actual results
 
@@ -87,21 +92,27 @@ Report the results in this chat or fill in the fields above. Include any failure
 even if retrying succeeds. Only mark the phase PASSED after these required manual
 observations are recorded.
 
-## Phase 3 separate-device addendum
+## Pip separate-device addendum
 
-Run `scripts/deploy.sh worker-on` first. Both participants join voice. One
-participant ticks **Allow AI listening when available** (under **AI listening
-consent**), selects **Start AI**, then **Talk to AI**, waits for listening, asks
-a travel question and selects **Send turn**. Confirm both devices hear the reply.
-Select **Interrupt AI** while it is speaking and check that both devices stop
-hearing AI. Untick consent during a new listening turn and confirm AI stops while
-human conversation continues. Finish with **Stop AI**. Record devices, observed
-response and interruption latency, and any echo or network issues.
+Run `scripts/deploy.sh worker-on` first. The host taps the pet **Pip** in the
+top-right corner and confirms **Turn on Pip**. The second participant chooses **Let
+Pip hear me**; a third (if available) chooses **Not now**. Everyone joins voice
+(use headphones). Check the chip reads **Pip on · hears 2 of 3** and the heard
+avatars carry a green dot.
 
-Optional spoken-board check (Phases 4–6): in separate turns, say a preferred
-destination, then an exact budget in rupees per person. Confirm the board shows
-the preference and a pending budget suggestion (AI never confirms it). After the
-group confirms the budget on the board, ask AI to find options: it should say
-research started, and web estimates appear on the board later (they are not
-quotes). Ask what the group has recorded and check AI reads the board without
-claiming agreement.
+1. Talk normally for a minute, then say “Hey Pip, what have we said about the
+   budget?” Confirm all devices hear Pip answer and **Notes** shows the question,
+   the answer and the lines it cites. Note the delay from the end of your question
+   to Pip's first word.
+2. While Pip speaks, press **Stop Pip** (or say “Pip, stop”) and check all devices
+   stop hearing it.
+3. The participant who chose **Not now** speaks; confirm nothing of theirs appears
+   in **Notes**. Mute a heard participant; confirm their lines stop.
+4. Say “I'd love to go to Goa”; within about a minute only you see **Pip heard you**
+   with **Add** / **Dismiss**. Add it and check the board.
+5. **Delete my lines** on one device; confirm those lines vanish on the other.
+6. The host taps Pip to turn it off; Pip leaves and the chip disappears while human
+   audio continues.
+
+Record devices, Pip's answer delay, any misheard “Pip”, duplicate lines from shared
+rooms, and echo or network issues.

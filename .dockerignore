@@ -20,6 +20,7 @@ frontend/dist/
 frontend/test-results/
 frontend/playwright-report/
 frontend/tests/
+frontend/playwright.config.ts
 *.wav
 *.pcm
 # Uploaded on purpose: it holds only the public Firebase web config, which the

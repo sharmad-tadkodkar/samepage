@@ -21,6 +21,7 @@ from pydantic import Field
 
 import integrations
 import telemetry
+import usage
 from decision_board import Board, Constraint, Input, Preference, Revision
 
 log = logging.getLogger("samepage.planning")
@@ -436,6 +437,14 @@ def fail(data: dict, job_id: str, error: str = "Research failed") -> None:
 
 
 def run(room_id: str, job_id: str, transact: Callable, delay: float) -> None:
+    usage.ROOM.set(room_id)  # runner thread; research tokens count for this room
+    try:
+        _run(room_id, job_id, transact, delay)
+    finally:
+        usage.flush(room_id)
+
+
+def _run(room_id: str, job_id: str, transact: Callable, delay: float) -> None:
     """Background runner. Correctness comes from the commit-time version check."""
     error, started = "Research failed", time.monotonic()
     try:

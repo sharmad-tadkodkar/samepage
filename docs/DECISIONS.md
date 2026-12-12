@@ -464,3 +464,133 @@ stays at `/health`; provider checks stay in `scripts/`.
   `always-on` keeps one of each for the evaluation period.
 - **Telemetry as JSON log lines** (Cloud Logging), not a metrics backend: IDs,
   states, counts and timings only, no transcripts, board text or prompts.
+
+## 2026-12-11 — UI revamp: pages, dock and AI pet
+
+- **References.** Moonlitt (Apple Design Award 2026, Interaction) for a single 3D
+  hero and floating glass controls; Partiful (Google Play Best App 2024) for one
+  obvious action per screen, avatar faces and vote chips; grug (Apple Design Award
+  2026, Delight and Fun) for one bold colour per page and a character with
+  personality.
+- **Three pages instead of stacked form sections.** Lobby; Room (dark; the decision
+  board is the hero, shown only after joining voice, at the user's request); Plan
+  (yellow bento with draft proposals, research, options, approvals and calendar).
+  The voice dock stays mounted across Room and Plan, so switching never drops audio.
+- **Fewer controls.** One voice button (Join / Leave). The pet Pip is the AI
+  switch: waking it (consent on) while in voice brings the AI in. The dock has
+  **Ask AI to join** (opens your turn; it also brings the AI in if absent, then
+  opens the turn when it arrives), **Ask AI** (sends your turn) and **×** (Stop AI).
+  While AI replies, the first button becomes **Interrupt AI**.
+- **Restarting the AI reliably.** A rejoining AI keeps the identity `samepage-ai`,
+  and LiveKit can redeliver the previous session's control RPCs to it (a replayed
+  "stop" shut the fresh AI down). Each RPC now carries `to` (the AI participant's
+  sid) and the worker rejects any other. The start endpoint also replaces a
+  dispatch that has had no job for 10 s instead of treating it as pending forever.
+  The web app and worker must be deployed together: an old worker rejects `to`.
+- **Consent as a pet.** "Pip" wraps the real consent checkbox (same accessible name),
+  sleeps when consent is off and mirrors AI listening, thinking and speaking.
+- **3D and motion.** React Three Fiber globe (lazy-loaded chunk) with orbiting
+  destination moons (decorative, not geographic: there is no geocoding), voice orbs
+  and a budget ring. Motion handles the springs, tab slide and confetti. Reduced
+  motion and no-WebGL fall back to a CSS gradient. WebGL is off under browser
+  automation so e2e audio timing does not compete with a software renderer.
+- **Accessible names kept** (buttons, labels, statuses, articles), so specs changed
+  only where the flow changed: Plan tab, People popover, rejoining voice after a reload.
+
+## 2026-12-12 — Always-on Pip (reverses two earlier rules)
+
+- **What changed.** The button-driven AI (Ask AI to join / Ask AI / Interrupt / Stop)
+  is gone. The host turns Pip on once for the room. Pip transcribes everyone who
+  opted in, keeps meeting notes, and answers when someone says “Hey Pip, …” (or ends
+  with “…, Pip?”). “Pip, stop” or the **Stop Pip** button hushes it.
+- **Reversed rules.** Phase 0 said human-to-human audio never goes to a model; Phase 3
+  said no transcript is persisted. Both are reversed, deliberately, at the user's
+  request, behind the consent rules below.
+- **Consent.** Pip on/off is host-only (`POST /rooms/{id}/pip`). Each person must opt
+  in (“Let Pip hear me”); anyone who doesn't is never transcribed and shows as “not
+  heard”. The worker gate `should_transcribe` = Pip on ∧ active member ∧ consent ∧
+  mic live. Audio frames fail closed 3 s after the last gate check (the room is
+  re-read every 2 s). The host turning Pip on opts the host in.
+- **Pipeline.** One worker job per room. Each opted-in mic gets its own Google
+  Chirp 3 stream (`location=us`), so every line is attributed by identity, never
+  guessed. Lines go to Firestore `rooms/{id}/lines`. Answers are a cascade (Gemini
+  text with manual tool calls → Google TTS on a published “Pip” track), not Gemini
+  Live: each answer then carries the whole meeting context (title, agenda, who is
+  heard, board, merged summary, last 10 minutes) and every cited line keeps its
+  speaker. Summaries every 5 minutes of speech are merged into `notes.summary`.
+- **Board.** Pip *suggests* entries from ordinary first-person talk (“I'd love Goa”);
+  only the speaker sees the offer and confirms it. “Hey Pip, record Goa as my
+  preference” writes directly, as the asker, while that answer is current.
+- **Dispatch.** The switch does not dispatch: the LiveKit room exists only once
+  someone is in voice (dispatching earlier fails with `not_found`). Browsers in
+  voice call `/agent` while Pip is on but absent, retrying every 20 s; the server
+  dedupes dispatches. Pip leaves an empty call after 60 s.
+- **Retention.** Lines and summaries carry `expire_at` (+30 days) for a Firestore TTL
+  policy. The host can delete all notes; anyone can delete their own lines, which
+  also removes Pip answers to them or citing them and marks overlapping summaries
+  stale for rebuild.
+- **Cost.** `usage.py` meters STT seconds, Gemini tokens (answers, summaries,
+  suggestions, look-ups, research), TTS characters, Model Armor calls and voice
+  minutes per room; prices come only from `PRICES_JSON` (each with a source URL),
+  and unpriced units are listed, never shown as $0. STT streams run while an
+  opted-in mic is unmuted (`shortcut:` no voice-activity gating; add it if STT cost
+  matters). The billing export and LiveKit dashboard remain the source of truth.
+- **Risks.** People sharing a physical room without headphones cause duplicate or
+  misattributed lines (identical text from two speakers within 2 s is dropped).
+  STT can mishear “Pip” (phrase boost on “Pip”/“Hey Pip”). Speech-borne prompt
+  injection can only write the asker's own board entries; questions and answers are
+  screened by Model Armor. Logs and telemetry carry counts and latencies, never
+  speech. Capacity: 12 members per room; one worker instance and the project's STT
+  concurrent-stream quota are not load-tested.
+- **Measured on the first live runs (2026-12-12, local worker).**
+  - Gemini on the `global` endpoint (the only one serving these models; regional
+    endpoints return 404): 3.8 Flash took 1.3–6 s on about half of calls and ~20 s
+    or a 504 on the rest. Flash-Lite (`gemini-3.5-flash-lite`) answered with tool
+    calls in 0.8–3.6 s and grounded look-ups in about 3 s, and handled the
+    "fifty or sixty, not decided" case by asking. Pip now defaults to Flash-Lite
+    (`GEMINI_PIP_MODEL` overrides). Answer calls are also hedged: a backup request
+    starts at 4 s and 8 s, the first reply wins, and every lane is metered.
+  - Google TTS: Chirp 3 HD voices reject raw PCM for one-shot synthesis and need the
+    voice's language (en-IN), so Pip uses LINEAR16; first audio chunk ~1.5 s.
+  - Chirp 3 (en-IN, `us`): without the "Pip"/"Hey Pip" phrase boost, "Hey Pip"
+    came back as "Hip Hip", so the boost stays; with synthetic speech it can bend
+    nearby words (one clip's "go to Goa" became "go together"; reworded fixture).
+  - Speech-to-Text quota: 211 concurrent streaming sessions per project on the US
+    endpoint, about 17 full 12-person rooms at once.
+  - A failed STT stream now restarts with backoff (1 s doubling to 30 s) instead of
+    leaving that person unheard until they rejoin.
+
+## 2026-12-12 — Action gateway, vendor enquiries and private check-ins
+
+Phase 1 review asked for action-oriented agents, concrete tool schemas and
+explicit member-approval gates. Decisions:
+
+- **One gateway table, enforced in code.** `gateway.py` names each model tool and
+  human action with caller, gate and effect. Only two actions have an external
+  effect (`confirm_action`, `send_enquiry`); both need every frozen voter's
+  approval of the exact current revision and then the owner's confirmation, and
+  neither is a model tool (tested).
+- **Enquiries reuse the outbox pattern, not the single calendar slot.** A separate
+  `enquiries` list (last 10) with its own revision and frozen voters. Unsent
+  enquiries are superseded lazily: they read as superseded whenever the approved
+  proposal they came from is no longer current, so planning needs no hook.
+- **Model drafts words, code owns facts.** Gemini returns subject, intro and
+  questions only; the facts block is rendered from the proposal. Model or
+  screening failure falls back to a template with the same facts.
+- **The recipient is part of what is approved.** The owner types the vendor
+  address; editing it, or anything else, clears every vote. Scraped addresses are
+  never emailed. One recipient, no CC/BCC, newline-free headers, 5 sends a day.
+- **Idempotent Gmail send.** Gmail takes no client ID, so the message carries a
+  stable Message-ID and a `[SP-…]` reference in the subject; the worker searches
+  Sent for either before sending. An ambiguous failure becomes
+  `reconciliation_required`. Not yet verified against a live mailbox.
+- **Vendor replies are untrusted input.** Screened as user input, stored as a
+  500-character snippet, shown as plain text, never passed to a tool-calling model.
+- **Private notes live in the room document.** Under `private.<uid>`, which
+  `public()` never emits; a subcollection would have added reads to every SSE tick
+  for no isolation gain (clients have no Firestore access). The group sees counts
+  only once two members have checked in, so one person's limit is not singled out.
+  Pip's room context is built from `public()` and cannot see them (tested).
+- **Stale notes above.** The Phase 3 notes on `gemini_turn.py` and the old `ready`
+  state describe code that has since been removed.
+

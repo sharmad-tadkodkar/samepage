@@ -6,110 +6,13 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
-from google.genai import types
 from livekit import rtc
-from livekit.agents.llm import ToolError
-from livekit.agents.voice import io
 
 import agent_control
 import room_api
-from agent_policy import Floor
+import voice_agent
 from app import app
-from gemini_turn import ManualAudioSession, RealtimeSession
-from voice_agent import ConsentAudio, Controller, Facilitator
-
-
-def test_gemini_manual_audio_closes_once_without_discarding_text(monkeypatch):
-    delivered = []
-    monkeypatch.setattr(
-        RealtimeSession,
-        "_send_client_event",
-        lambda self, event: delivered.append(event),
-    )
-    session = object.__new__(ManualAudioSession)
-    end = types.LiveClientRealtimeInput(activity_end=types.ActivityEnd())
-    empty = types.LiveClientContent(turn_complete=True)
-    text = types.LiveClientContent(
-        turns=[types.Content(parts=[types.Part(text="Follow-up")])], turn_complete=True
-    )
-    for event in (empty, end, empty, end, text):
-        session._send_client_event(event)
-    assert delivered == [empty, end, end, text]
-
-
-def test_floor_is_exclusive_and_stale_commit_rejected():
-    floor = Floor()
-    first = floor.begin("alice")
-    with pytest.raises(ValueError):
-        floor.begin("bob")
-    with pytest.raises(ValueError):
-        floor.commit("bob", first)
-    floor.commit("alice", first)
-    floor.cancel()
-    second = floor.begin("bob")
-    with pytest.raises(ValueError):
-        floor.commit("alice", first)
-    floor.commit("bob", second)
-    assert floor.owner == "bob" and floor.state == "processing"
-
-
-def test_board_tool_arguments_and_context_use_the_current_speaker(monkeypatch):
-    async def run():
-        c = controller()
-        generation = c.floor.begin("alice")
-        c.floor.commit("alice", generation)
-        c.allowed_until = time.monotonic() + 10
-        agent = Facilitator(c, generation, "alice")
-        write = Mock()
-        monkeypatch.setattr(room_api, "mutate", write)
-        with pytest.raises(ToolError):
-            await agent.propose_constraint(None, 1.5)
-        with pytest.raises(ToolError):
-            await agent.record_preference(None, "  ")
-        write.assert_not_called()
-        await agent.record_preference(None, "Tokyo")
-        room, uid, kind, action = write.call_args.args
-        turn_id, allowed = write.call_args.kwargs.values()
-        assert room == "test" and uid == "alice" and turn_id == agent.turn_id
-        assert kind == "board"
-        assert action.destination == "Tokyo" and allowed()
-        member = {"id": "alice", "name": "Alice", "consent": True}
-        entry = {
-            "id": "entry-one",
-            "kind": "preference",
-            "participant_id": "alice",
-            "destination": "Tokyo",
-            "status": "personal",
-            "last_change": {"turn_id": "private-turn"},
-        }
-        plan = {"active_job": None, "proposal": None, "source": "sample"}
-        read = Mock(
-            return_value={
-                "members": [member],
-                "board": {"entries": [entry]},
-                "plan": plan,
-            }
-        )
-        monkeypatch.setattr(room_api, "get_room", read)
-        context = await agent.get_room_context(None)
-        read.assert_called_once_with("test", "alice")
-        assert context["proposal"] is None and context["research"] is None
-        assert context["entries"] == [
-            {
-                "kind": "preference",
-                "destination": "Tokyo",
-                "status": "personal",
-                "participant": "Alice",
-            }
-        ]
-        member["consent"] = False
-        with pytest.raises(ToolError):
-            await agent.get_room_context(None)
-        c.floor.cancel()
-        assert not allowed()
-
-    asyncio.run(run())
+from voice_agent import Controller, should_transcribe
 
 
 def test_consent_is_server_authoritative(monkeypatch):
@@ -124,28 +27,11 @@ def test_consent_is_server_authoritative(monkeypatch):
     assert agent_control.authorize("room", "alice")["id"] == "alice"
 
 
-def test_dispatch_checks_auth_consent_and_forbids_spoofing(monkeypatch):
-    with TestClient(app) as client:
-        assert client.post("/api/v1/rooms/room/agent", json={}).status_code == 401
-        app.dependency_overrides[room_api.identity] = lambda: "alice"
-        try:
-
-            def denied(*args, **kwargs):
-                raise HTTPException(403, "No consent")
-
-            monkeypatch.setattr(agent_control, "authorize", denied)
-            assert client.post("/api/v1/rooms/room/agent", json={}).status_code == 403
-            assert (
-                client.post("/api/v1/rooms/room/agent", json={"uid": "bob"}).status_code
-                == 422
-            )
-        finally:
-            app.dependency_overrides.clear()
-
-
-def test_dispatch_is_scoped_and_reuses_running_job(monkeypatch):
+def fake_livekit(monkeypatch):
     dispatch = SimpleNamespace(
-        list_dispatch=AsyncMock(return_value=[]), create_dispatch=AsyncMock()
+        list_dispatch=AsyncMock(return_value=[]),
+        create_dispatch=AsyncMock(),
+        delete_dispatch=AsyncMock(),
     )
 
     class Client:
@@ -163,216 +49,57 @@ def test_dispatch_is_scoped_and_reuses_running_job(monkeypatch):
         "livekit_settings",
         lambda: SimpleNamespace(url="wss://test", api_key="test", api_secret="test"),
     )
-
-    def authorize(room, uid, **kw):
-        return None
-
-    monkeypatch.setattr(agent_control, "authorize", authorize)
-    app.dependency_overrides[room_api.identity] = lambda: "alice"
-    try:
-        with TestClient(app) as client:
-            assert client.post("/api/v1/rooms/abc/agent", json={}).status_code == 200
-            req = dispatch.create_dispatch.call_args.args[0]
-            assert (
-                req.room == "samepage:abc"
-                and req.agent_name == agent_control.AGENT_NAME
-            )
-            dispatch.list_dispatch.return_value = [
-                SimpleNamespace(
-                    agent_name=agent_control.AGENT_NAME,
-                    state=SimpleNamespace(
-                        jobs=[SimpleNamespace(state=SimpleNamespace(ended_at=0))]
-                    ),
-                )
-            ]
-            assert client.post("/api/v1/rooms/abc/agent", json={}).status_code == 200
-            assert dispatch.create_dispatch.call_count == 1
-    finally:
-        app.dependency_overrides.clear()
+    return dispatch
 
 
-def controller():
-    room = SimpleNamespace(
-        name="samepage:test",
-        remote_participants={
-            "alice": SimpleNamespace(
-                identity="alice",
-                kind=rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD,
-                track_publications={},
-            )
-        },
-        local_participant=SimpleNamespace(set_attributes=AsyncMock()),
-    )
-    return Controller(SimpleNamespace(room=room, job=SimpleNamespace(id="job")))
-
-
-def test_slow_lease_renewal_keeps_turn_but_lost_lease_stops_it(monkeypatch):
-    async def run():
-        c = controller()
-        c.floor.begin("alice")
-        monkeypatch.setattr("voice_agent.authorize", lambda *a, **k: None)
-        # Slower than the old 3-second inline timeout; must not end the turn.
-        monkeypatch.setattr("voice_agent.lease", lambda *a: time.sleep(3.5) or True)
-        c.renewed = time.monotonic() - 6
-        watch = asyncio.create_task(c.watch())
-        await asyncio.sleep(4.5)
-        assert c.floor.state == "listening" and c.allowed_until > time.monotonic()
-        assert time.monotonic() - c.renewed < 2
-        monkeypatch.setattr("voice_agent.lease", lambda *a: False)
-        c.renewed = time.monotonic() - 6
-        await asyncio.sleep(1.5)
-        assert c.floor.state == "error"
-        c.done.set()
-        await watch
-
-    asyncio.run(run())
-
-
-def test_expired_authorization_and_old_generation_drop_output():
-    async def run():
-        c = controller()
-        generation = c.floor.begin("alice")
-        c.floor.commit("alice", generation)
-        c.allowed_until = time.monotonic() + 2
-        c.committed = time.monotonic()
-        agent = Facilitator(c, generation, "alice")
-
-        async def source():
-            yield "allowed"
-            c.floor.cancel()
-            yield "obsolete"
-
-        assert [
-            frame async for frame in agent.realtime_audio_output_node(source(), None)
-        ] == ["allowed"]
-        c.allowed_until = time.monotonic() - 1
-        assert not c.valid(c.floor.generation)
-
-    asyncio.run(run())
-
-
-def test_unauthorized_and_malformed_rpc_do_not_interrupt_other_speaker(monkeypatch):
-    async def run():
-        c = controller()
-        c.floor.begin("bob")
-
-        def denied(*args, **kwargs):
-            raise HTTPException(403)
-
-        monkeypatch.setattr("voice_agent.authorize", denied)
-        for payload in ["[]", '{"action":"begin","uid":"bob"}', '{"action":"begin"}']:
-            with pytest.raises(rtc.RpcError):
-                await c.control(
-                    SimpleNamespace(caller_identity="alice", payload=payload)
-                )
-            assert c.floor.owner == "bob" and c.floor.state == "listening"
-
-    asyncio.run(run())
-
-
-def test_cancel_invalidates_generation_before_model_shutdown():
-    async def run():
-        c = controller()
-        generation = c.floor.begin("alice")
-        c.allowed_until = time.monotonic() + 2
-
-        def disable(enabled):
-            assert enabled is False
-
-        async def close():
-            assert not c.valid(generation)
-
-        c.session = SimpleNamespace(
-            input=SimpleNamespace(set_audio_enabled=disable),
-            interrupt=AsyncMock(),
-            aclose=close,
+def test_dispatch_reuses_running_job_and_replaces_stale_dispatch(monkeypatch):
+    dispatch = fake_livekit(monkeypatch)
+    run = asyncio.run
+    run(agent_control.ensure_agent("abc"))
+    req = dispatch.create_dispatch.call_args.args[0]
+    assert req.room == "samepage:abc" and req.agent_name == agent_control.AGENT_NAME
+    dispatch.list_dispatch.return_value = [
+        SimpleNamespace(
+            agent_name=agent_control.AGENT_NAME,
+            state=SimpleNamespace(
+                jobs=[SimpleNamespace(state=SimpleNamespace(ended_at=0))]
+            ),
         )
-        await c.cancel()
-        assert c.session is None and c.floor.state == "interrupted"
-        state = json.loads(
-            c.ctx.room.local_participant.set_attributes.call_args.args[0]["samepage.ai"]
-        )
-        assert state["speaker"] is None
+    ]
+    run(agent_control.ensure_agent("abc"))
+    assert dispatch.create_dispatch.call_count == 1
 
-    asyncio.run(run())
-
-
-def test_input_gate_preserves_sdk_lifecycle_and_drops_unapproved_frames():
-    async def run():
-        c = controller()
-        generation = c.floor.begin("alice")
-
-        class Input(io.AudioInput):
-            def __init__(self):
-                super().__init__(label="fixture")
-                self.index = 0
-                self.attached = False
-
-            def on_attached(self):
-                self.attached = True
-
-            def on_detached(self):
-                self.attached = False
-
-            async def __anext__(self):
-                self.index += 1
-                if self.index == 1:
-                    c.allowed_until = 0
-                    return "not authorized"
-                if self.index == 2:
-                    c.allowed_until = time.monotonic() + 2
-                    return "authorized"
-                if self.index == 3:
-                    c.floor.cancel()
-                    return "old generation"
-                raise StopAsyncIteration
-
-        source = Input()
-        gate = ConsentAudio(source, c, generation)
-        gate.on_attached()
-        assert source.attached
-        assert [frame async for frame in gate] == ["authorized"]
-        gate.on_detached()
-        assert not source.attached
-
-    asyncio.run(run())
-
-
-def test_only_selected_human_microphone_is_subscribed():
-    c = controller()
-
-    def publication(source):
+    def pending(age):
         return SimpleNamespace(
-            source=source, kind=rtc.TrackKind.KIND_AUDIO, set_subscribed=Mock()
+            id="d1",
+            agent_name=agent_control.AGENT_NAME,
+            state=SimpleNamespace(jobs=[], created_at=(time.time() - age) * 1e9),
         )
 
-    alice = publication(rtc.TrackSource.SOURCE_MICROPHONE)
-    bob = publication(rtc.TrackSource.SOURCE_MICROPHONE)
-    bot = publication(rtc.TrackSource.SOURCE_MICROPHONE)
-    screen = publication(rtc.TrackSource.SOURCE_SCREENSHARE_AUDIO)
-    c.ctx.room.remote_participants = {
-        "alice": SimpleNamespace(
-            identity="alice",
-            kind=rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD,
-            track_publications={"a": alice, "s": screen},
-        ),
-        "bob": SimpleNamespace(
-            identity="bob",
-            kind=rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD,
-            track_publications={"b": bob},
-        ),
-        "bot": SimpleNamespace(
-            identity="bot",
-            kind=rtc.ParticipantKind.PARTICIPANT_KIND_AGENT,
-            track_publications={"x": bot},
-        ),
-    }
-    c.subscriptions("alice")
-    alice.set_subscribed.assert_called_with(True)
-    for other in (bob, bot, screen):
-        other.set_subscribed.assert_called_with(False)
-    c.subscriptions()
-    alice.set_subscribed.assert_called_with(False)
+    dispatch.list_dispatch.return_value = [pending(2)]  # fresh: still pending
+    run(agent_control.ensure_agent("abc"))
+    assert dispatch.create_dispatch.call_count == 1
+    dispatch.list_dispatch.return_value = [pending(60)]  # stale: replaced
+    run(agent_control.ensure_agent("abc"))
+    dispatch.delete_dispatch.assert_awaited_once_with("d1", "samepage:abc")
+    assert dispatch.create_dispatch.call_count == 2
+
+
+def test_only_the_host_switches_pip_and_agent_needs_pip_on(client, state, monkeypatch):
+    ensure = AsyncMock()
+    monkeypatch.setattr(agent_control, "ensure_agent", ensure)
+    state["members"]["bob"] = room_api.member("bob", "Bob")
+    url = "/api/v1/rooms/room-one"
+    assert client.post(url + "/pip", json={"on": True}).status_code == 403
+    assert client.post(url + "/agent", json={}).status_code == 409
+    app.dependency_overrides[room_api.identity] = lambda: "alice"
+    result = client.post(url + "/pip", json={"on": True}).json()
+    assert result["room"]["pip"]["on"]
+    ensure.assert_not_awaited()  # nobody in voice yet; callers in voice bring Pip
+    app.dependency_overrides[room_api.identity] = lambda: "bob"  # any member, Pip on
+    assert client.post(url + "/agent", json={}).json() == {"status": "requested"}
+    ensure.assert_awaited_once_with("room-one")
+    assert client.post(url + "/agent", json={"uid": "x"}).status_code == 422
 
 
 def test_worker_lease_prevents_duplicates_and_nonowner_release(monkeypatch):
@@ -399,28 +126,273 @@ def test_worker_lease_prevents_duplicates_and_nonowner_release(monkeypatch):
     assert agent_control.lease("room", "worker-three")
 
 
-def test_research_tool_returns_job_immediately_and_schedules(monkeypatch):
+# ---- worker: consent gate and line routing ----------------------------------
+
+
+def member(uid, consent=True, active=True):
+    return {"id": uid, "name": uid.title(), "consent": consent, "active": active}
+
+
+def room(on=True, members=()):
+    return {"pip": {"on": on}, "members": list(members), "notes": {"epoch": 0}}
+
+
+@pytest.mark.parametrize(
+    "pip_on,consent,active,mic,expected",
+    [
+        (True, True, True, True, True),
+        (False, True, True, True, False),  # host has Pip off
+        (True, False, True, True, False),  # never opted in
+        (True, True, False, True, False),  # left the room
+        (True, True, True, False, False),  # muted or no mic
+    ],
+)
+def test_should_transcribe(pip_on, consent, active, mic, expected):
+    data = room(pip_on, [member("alice", consent, active)])
+    assert should_transcribe(data, "alice", mic) is expected
+    assert should_transcribe(data, "stranger", True) is False
+    assert should_transcribe(None, "alice", True) is False
+
+
+def participant(uid, muted=False, kind=rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD):
+    mic = SimpleNamespace(
+        source=rtc.TrackSource.SOURCE_MICROPHONE,
+        kind=rtc.TrackKind.KIND_AUDIO,
+        muted=muted,
+        subscribed=False,
+        track=object(),
+    )
+    mic.set_subscribed = lambda on: setattr(mic, "subscribed", on)
+    return SimpleNamespace(identity=uid, kind=kind, track_publications={"m": mic}), mic
+
+
+def controller(participants):
+    ctx = SimpleNamespace(
+        room=SimpleNamespace(
+            name="samepage:test",
+            remote_participants={p.identity: p for p in participants},
+            local_participant=SimpleNamespace(set_attributes=AsyncMock(), sid="PA_now"),
+        ),
+        job=SimpleNamespace(id="job"),
+    )
+    return Controller(ctx)
+
+
+def test_gate_hears_only_opted_in_live_mics(monkeypatch):
+    class FakeListener:
+        def __init__(self, ctl, uid, track):
+            self.uid = uid
+            self.closed = False
+
+        async def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(voice_agent, "Listener", FakeListener)
+
     async def run():
-        c = controller()
-        generation = c.floor.begin("alice")
-        c.floor.commit("alice", generation)
-        c.allowed_until = time.monotonic() + 10
-        agent = Facilitator(c, generation, "alice")
-        room = {"plan": {"active_job": {"id": "job-1", "status": "queued"}}}
-        write, schedule = Mock(return_value=room), Mock()
-        monkeypatch.setattr(room_api, "mutate", write)
-        monkeypatch.setattr(room_api, "schedule_research", schedule)
-        assert await agent.start_research(None) == {
-            "status": "queued",
-            "job_id": "job-1",
-        }
-        _, uid, kind, action = write.call_args.args
-        assert (uid, kind, action.action) == ("alice", "plan", "start_research")
-        schedule.assert_called_once_with("test", room)
-        write.side_effect = HTTPException(
-            409, "Confirm a group budget before research."
+        alice, alice_mic = participant("alice")
+        bob, bob_mic = participant("bob")  # in voice, not opted in
+        carol, carol_mic = participant("carol", muted=True)
+        c = controller([alice, bob, carol])
+        c.room = room(
+            True, [member("alice"), member("bob", consent=False), member("carol")]
         )
-        with pytest.raises(ToolError):
-            await agent.start_research(None)
+        c.apply_gate()
+        assert set(c.listeners) == {"alice"} and c.hearing == {"alice"}
+        assert (
+            alice_mic.subscribed and not bob_mic.subscribed and not carol_mic.subscribed
+        )
+        assert c.allowed("alice") and not c.allowed("bob")
+        listener = c.listeners["alice"]
+        c.room = room(False, c.room["members"])  # host turns Pip off
+        c.apply_gate()
+        await asyncio.sleep(0)
+        assert not c.listeners and listener.closed and not c.allowed("alice")
+        assert not alice_mic.subscribed
 
     asyncio.run(run())
+
+
+def test_lines_route_to_pip_hush_or_suggestions(monkeypatch):
+    stored = []
+
+    def add_line(room_id, line):
+        stored.append(line)
+        return line | {"id": f"l{len(stored)}", "at": line["end"]}
+
+    monkeypatch.setattr(voice_agent.transcript, "add_line", add_line)
+
+    async def run():
+        c = controller([])
+        c.room = room(True, [member("alice"), member("bob")])
+        c.pip = SimpleNamespace(ask=Mock(), hush=Mock())
+        c.suggester = SimpleNamespace(add=Mock())
+
+        def line(uid, text):
+            now = time.time()
+            return {
+                "uid": uid,
+                "name": uid.title(),
+                "kind": "speech",
+                "text": text,
+                "start": now,
+                "end": now,
+            }
+
+        await c.on_line(line("alice", "Hey Pip, how warm is Goa in March?"))
+        c.pip.ask.assert_called_once_with("alice", "Alice", "how warm is Goa in March?")
+        await c.on_line(line("bob", "I'd really love to go to Goa"))
+        assert (
+            c.suggester.add.call_args.args[0]["text"] == "I'd really love to go to Goa"
+        )
+        await c.on_line(line("bob", "Hey Pip"))  # bare wake: next line is the question
+        await c.on_line(line("bob", "what did we decide about the budget"))
+        assert c.pip.ask.call_args.args == (
+            "bob",
+            "Bob",
+            "what did we decide about the budget",
+        )
+        await c.on_line(line("alice", "Pip, stop"))
+        c.pip.hush.assert_called_once()
+        await c.on_line(line("bob", "Pip, stop"))  # alice's words on bob's mic: dropped
+        assert len(stored) == 5 and c.pip.hush.call_count == 1
+
+    asyncio.run(run())
+
+
+def test_hush_rpc_must_be_addressed_to_this_session(monkeypatch):
+    monkeypatch.setattr(voice_agent, "authorize", lambda *a, **k: None)
+
+    async def run():
+        c = controller([])
+        c.pip = SimpleNamespace(hush=Mock())
+
+        def rpc(body):
+            return c.control(
+                SimpleNamespace(caller_identity="alice", payload=json.dumps(body))
+            )
+
+        for body in [
+            {"action": "hush"},
+            {"action": "hush", "to": "PA_old"},
+            {"action": "stop", "to": "PA_now"},
+        ]:
+            with pytest.raises(rtc.RpcError):
+                await rpc(body)
+        assert not c.pip.hush.called
+        await rpc({"action": "hush", "to": "PA_now"})
+        c.pip.hush.assert_called_once()
+
+    asyncio.run(run())
+
+
+def test_listener_restarts_a_failed_speech_stream(monkeypatch):
+    from types import SimpleNamespace
+
+    from livekit.agents import stt
+
+    class Audio:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            pass
+
+    final = SimpleNamespace(
+        type=stt.SpeechEventType.FINAL_TRANSCRIPT,
+        alternatives=[SimpleNamespace(text="hello", confidence=0.9)],
+        recognition_usage=None,
+    )
+
+    class Stream:
+        def __init__(self, fail):
+            self.fail = fail
+
+        def push_frame(self, frame):
+            pass
+
+        async def events(self):
+            if self.fail:
+                raise ConnectionError
+            yield final
+            await asyncio.Event().wait()
+
+        def __aiter__(self):
+            return self.events()
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(voice_agent.rtc, "AudioStream", Audio)
+    monkeypatch.setattr(voice_agent, "RESTART", 0.01)
+    streams = iter([Stream(fail=True), Stream(fail=False)])
+    lines = []
+
+    async def on_line(line):
+        lines.append(line)
+
+    ctl = SimpleNamespace(
+        stt=SimpleNamespace(stream=lambda: next(streams)),
+        allowed=lambda uid: True,
+        name=lambda uid: "Asha",
+        on_line=on_line,
+    )
+
+    async def scenario():
+        listener = voice_agent.Listener(ctl, "asha", track=None)
+        for _ in range(100):
+            if lines:
+                break
+            await asyncio.sleep(0.01)
+        await listener.close()
+
+    asyncio.run(scenario())
+    assert [(line["uid"], line["text"]) for line in lines] == [("asha", "hello")]
+
+
+def test_listener_close_does_not_wait_for_a_hung_stream(monkeypatch):
+    from types import SimpleNamespace
+
+    class Audio:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            pass
+
+    class Hung:
+        def push_frame(self, frame):
+            pass
+
+        async def events(self):
+            await asyncio.Event().wait()
+            yield
+
+        def __aiter__(self):
+            return self.events()
+
+        async def aclose(self):  # like a provider stream that never finishes closing
+            await asyncio.shield(asyncio.Event().wait())
+
+    monkeypatch.setattr(voice_agent.rtc, "AudioStream", Audio)
+    monkeypatch.setattr(voice_agent, "CLOSE_WAIT", 0.05)
+    ctl = SimpleNamespace(stt=SimpleNamespace(stream=Hung), allowed=lambda uid: True)
+
+    async def scenario():
+        listener = voice_agent.Listener(ctl, "asha", track=None)
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(listener.close(), 1)
+
+    asyncio.run(scenario())

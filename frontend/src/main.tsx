@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { initializeApp } from "firebase/app";
 import {
@@ -8,10 +8,33 @@ import {
   setPersistence,
   type User,
 } from "firebase/auth";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import "@fontsource-variable/bricolage-grotesque";
 import DecisionBoard, { type Board } from "./DecisionBoard";
-import Planning, { type Plan } from "./Planning";
-import Voice from "./Voice";
+import Planning, { type Plan, type PrivateView } from "./Planning";
+import Enquiries, { type Enquiry } from "./Enquiries";
+import CheckIn from "./CheckIn";
+import Voice, { type Peer } from "./Voice";
+import TopBar, { type View } from "./TopBar";
+import Pet, { type AiState } from "./Pet";
+import Notes, { type Line } from "./Notes";
+import { Agenda, Heard, type Suggestion } from "./Heard";
+import type { Budget } from "./Scene";
+import { initials, tone } from "./ui";
 import "./style.css";
+
+const Scene = lazy(() => import("./Scene"));
+// shortcut: no WebGL under automation, so e2e audio timing is not competing with a software renderer.
+const webgl =
+  !navigator.webdriver &&
+  (() => {
+    try {
+      const canvas = document.createElement("canvas");
+      return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
+    } catch {
+      return false;
+    }
+  })();
 
 type Member = {
   id: string;
@@ -26,9 +49,16 @@ type Room = {
   template: string;
   revision: number;
   owner: string;
+  title: string;
+  agenda: string;
+  pip: { on: boolean };
+  notes: { summary: string; epoch: number };
+  suggestions: Suggestion[];
   members: Member[];
   board: Board;
   plan: Plan;
+  enquiries: Enquiry[];
+  private_checkins: PrivateView;
 };
 let configuration: object | null = null;
 try {
@@ -55,16 +85,28 @@ function App() {
   const [leavingRoom, setLeavingRoom] = useState(false);
   const [epoch, setEpoch] = useState(0);
   const [savingConsent, setSavingConsent] = useState(false);
+  const [view, setView] = useState<View>("room");
+  const [voiceJoined, setVoiceJoined] = useState(false);
+  const [peers, setPeers] = useState<Peer[]>([]);
+  const [ai, setAi] = useState<AiState | null>(null);
+  const [petNudge, setPetNudge] = useState(0);
+  const [live, setLive] = useState<Line[]>([]);
+  const [askLater, setAskLater] = useState(false);
+  const [confirmPip, setConfirmPip] = useState(false);
+  const [planNudge, setPlanNudge] = useState(false);
+  const [seenJob, setSeenJob] = useState<string>();
+  const wasJoined = useRef(false);
+  const still = useReducedMotion();
   const acceptRoom = (next: Room) =>
     setRoom((previous) =>
       previous?.id === next.id && previous.revision > next.revision
         ? previous
         : next,
     );
-  async function api<T>(path: string, body?: object): Promise<T> {
+  async function api<T>(path: string, body?: object, method?: string): Promise<T> {
     if (!auth?.currentUser) throw Error("Sign in is unavailable.");
     const response = await fetch("/api/v1" + path, {
-      method: body ? "POST" : "GET",
+      method: method ?? (body ? "POST" : "GET"),
       headers: {
         Authorization: "Bearer " + (await auth.currentUser.getIdToken()),
         "Content-Type": "application/json",
@@ -138,6 +180,9 @@ function App() {
                     acceptRoom(state);
                     setConnected(true);
                   }
+                } else if (event.startsWith("event: lines\ndata: ")) {
+                  const lines = JSON.parse(event.slice(19)) as Line[];
+                  if (active) setLive((all) => [...all, ...lines].slice(-300));
                 } else throw Error("Room unavailable");
               }
             }
@@ -196,144 +241,404 @@ function App() {
     }
   }
   const me = room?.members.find((m) => m.id === user?.uid);
+  const host = Boolean(room && user && room.owner === user.uid);
+  const notesEpoch = room?.notes.epoch;
+  useEffect(() => setLive([]), [notesEpoch]); // deleted lines must not linger in the live buffer
+  const pipOn = Boolean(room?.pip?.on);
+  async function setConsent(consent: boolean) {
+    setSavingConsent(true);
+    try {
+      acceptRoom(await api<Room>("/rooms/" + roomId + "/consent", { consent }));
+    } catch {
+      setError("Could not update whether Pip hears you.");
+    } finally {
+      setSavingConsent(false);
+    }
+  }
+  async function switchPip(on: boolean) {
+    setSavingConsent(true);
+    setConfirmPip(false);
+    try {
+      acceptRoom((await api<{ room: Room }>("/rooms/" + roomId + "/pip", { on })).room);
+      if (on && !me?.consent) await setConsent(true); // the host turning Pip on opts in
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not switch Pip.");
+    } finally {
+      setSavingConsent(false);
+    }
+  }
+  const latestJob = room?.plan.jobs.filter((j) => j.status === "completed").at(-1)?.id;
+  useEffect(() => {
+    if (view === "plan") setSeenJob(latestJob);
+  }, [view, latestJob]);
+  useEffect(() => {
+    if (!planNudge) return;
+    const timer = setTimeout(() => setPlanNudge(false), 9000);
+    return () => clearTimeout(timer);
+  }, [planNudge]);
+  const proposal = room?.plan.proposal;
+  const waiting =
+    (proposal?.status === "proposed" &&
+    user &&
+    proposal.voters.includes(user.uid) &&
+    !proposal.votes[user.uid]
+      ? 1
+      : 0) +
+    (room && user && room.owner === user.uid && room.plan.action?.state === "awaiting_confirmation"
+      ? 1
+      : 0);
+  const badge = waiting || (latestJob && latestJob !== seenJob && view !== "plan" ? "new" : 0);
+  const entries = room?.board.entries ?? [];
+  const budget: Budget = room?.board.conflicts.length
+    ? "conflict"
+    : entries.some((e) => e.kind === "constraint" && e.status === "confirmed")
+      ? "confirmed"
+      : entries.some((e) => e.kind === "constraint")
+        ? "pending"
+        : "none";
+  const scene =
+    webgl && !still ? (
+      <Suspense fallback={null}>
+        <div className="scene" aria-hidden="true">
+          <Scene
+            destinations={
+              voiceJoined
+                ? entries.flatMap((e) => (e.kind === "preference" ? [e.destination] : []))
+                : []
+            }
+            peers={voiceJoined ? peers : []}
+            budget={voiceJoined ? budget : "none"}
+          />
+        </div>
+      </Suspense>
+    ) : null;
+  function leaveRoom() {
+    setLeavingRoom(true);
+    wasJoined.current = false;
+    setVoiceJoined(false);
+    setPeers([]);
+    void api("/rooms/" + roomId + "/leave", {})
+      .then(() => {
+        setLeft(true);
+        setRoom(null);
+        setView("room");
+      })
+      .catch(() => setError("Could not leave room."))
+      .finally(() => setLeavingRoom(false));
+  }
+  const inRoom = room && !left;
   return (
-    <main>
-      <p className="eyebrow">SAMEPAGE / ROOMS</p>
-      <h1>A shared place to decide</h1>
-      {!auth ? (
-        <p role="alert">
-          Configure VITE_FIREBASE_CONFIG to enable Firebase sign-in.
-        </p>
-      ) : !user ? (
-        <p>Signing in…</p>
-      ) : null}
-      {error && <p role="alert">{error}</p>}
-      {!room || left ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void enter();
-          }}
-        >
-          <label>
-            Your display name{" "}
-            <input
-              required
-              maxLength={35}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <button disabled={!user || busy}>
-            {roomId ? "Join room" : "Create room"}
+    <div className="app" data-view={inRoom ? view : "lobby"}>
+      <div className="backdrop" aria-hidden="true" />
+      {error && (
+        <p role="alert" className="toast alert-toast">
+          {error}
+          <button className="btn-link" onClick={() => setError("")}>
+            Dismiss
           </button>
-        </form>
+        </p>
+      )}
+      {!inRoom ? (
+        <main className="lobby">
+          {scene}
+          <div className="lobby-card">
+            <p className="eyebrow">SAMEPAGE / ROOMS</p>
+            <h1 className="display">A shared place to decide</h1>
+            <p className="lede">
+              Talk it through together. Pip, the room's AI, listens to those who opt in and
+              keeps track of what the group actually agreed.
+            </p>
+            {!auth ? (
+              <p role="alert">Configure VITE_FIREBASE_CONFIG to enable Firebase sign-in.</p>
+            ) : !user ? (
+              <p className="fine">Signing in…</p>
+            ) : null}
+            <form
+              className="glass join-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void enter();
+              }}
+            >
+              <label>
+                Your display name
+                <input
+                  required
+                  maxLength={35}
+                  value={name}
+                  placeholder="Asha"
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+              <button className="btn-teal btn-big" disabled={!user || busy}>
+                {roomId ? "Join room" : "Create room"}
+              </button>
+            </form>
+          </div>
+        </main>
       ) : (
         <>
-          <section>
-            <h2>Travel room</h2>
-            <p role="status">
-              {connected ? "Room synced" : "Connecting to room…"}
-            </p>
-            <ul>
-              {room.members.map((m) => (
-                <li key={m.id}>
-                  {m.name} · {m.role} ·{" "}
-                  {m.online ? "online" : m.active ? "offline" : "left"}
-                  {m.id === user?.uid ? " (you)" : ""}
-                </li>
-              ))}
-            </ul>
-            {invite && (
-              <>
-                <label>
-                  Invitation link <input readOnly value={invite} />
-                </label>
-                <p>
-                  Share this private link with your group. Save it now; it is
-                  only shown when the room is created.
-                </p>
-              </>
+          <TopBar
+            key={room.id}
+            title={room.title}
+            pipOn={pipOn}
+            hearing={ai?.hearing ?? []}
+            onConsent={(consent) => void setConsent(consent)}
+            connected={connected}
+            members={room.members}
+            uid={user?.uid ?? ""}
+            invite={invite}
+            view={view}
+            onView={(next) => {
+              setView(next);
+              setPlanNudge(false);
+            }}
+            badge={badge}
+            leaving={leavingRoom}
+            onLeave={leaveRoom}
+            pet={
+              <Pet
+                uid={user?.uid ?? ""}
+                host={host}
+                pipOn={pipOn}
+                consent={me?.consent || false}
+                saving={savingConsent}
+                ai={ai}
+                nudge={petNudge}
+                onChange={(on) => {
+                  if (!host) {
+                    if (!pipOn && on) setPetNudge((n) => n + 1); // explains the host switch
+                    void setConsent(on);
+                  } else if (on) setConfirmPip(true);
+                  else void switchPip(false);
+                }}
+              />
+            }
+          />
+          <AnimatePresence mode="wait" initial={false}>
+            {view === "room" ? (
+              <motion.main
+                key="room"
+                className="room"
+                initial={{ opacity: 0, x: -30 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -30 }}
+                transition={{ duration: 0.25 }}
+              >
+                {scene}
+                <div className="room-top">
+                  <Agenda
+                    key={`agenda-${room.title}-${room.agenda}`}
+                    title={room.title}
+                    agenda={room.agenda}
+                    host={host}
+                    save={async (title, agenda) => {
+                      try {
+                        acceptRoom(await api<Room>("/rooms/" + room.id + "/meta", { title, agenda }));
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : "Could not save the agenda.");
+                        throw e;
+                      }
+                    }}
+                  />
+                  <Heard
+                    suggestions={room.suggestions ?? []}
+                    answer={async (id, accept) => {
+                      try {
+                        acceptRoom(
+                          await api<Room>("/rooms/" + room.id + "/suggestions/" + id, { accept }),
+                        );
+                      } catch (e) {
+                        setError(e instanceof Error ? e.message : "Could not update the board.");
+                      }
+                    }}
+                  />
+                </div>
+                {user && me?.active && voiceJoined ? (
+                  <DecisionBoard
+                    key={`board-${room.id}`}
+                    part="hero"
+                    board={room.board}
+                    members={room.members}
+                    uid={user.uid}
+                    owner={room.owner}
+                    update={async (body) =>
+                      acceptRoom(await api<Room>("/rooms/" + room.id + "/board", body))
+                    }
+                  />
+                ) : (
+                  <div className="gate">
+                    <div className="ghost-cards" aria-hidden="true">
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                    <div className="faces" aria-hidden="true">
+                      {room.members
+                        .filter((m) => m.online)
+                        .map((m) => (
+                          <span key={m.id} className={`avatar tone-${tone(m.id)}`}>
+                            {initials(m.name)}
+                          </span>
+                        ))}
+                    </div>
+                    <p className="display">
+                      {room.members.filter((m) => m.online).length} here, ready to decide
+                    </p>
+                    <p className="lede">Join voice to open the decision board.</p>
+                  </div>
+                )}
+              </motion.main>
+            ) : view === "notes" ? (
+              <motion.main
+                key="notes"
+                className="notes-page"
+                initial={{ opacity: 0, x: 30 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 30 }}
+                transition={{ duration: 0.25 }}
+              >
+                {user && me?.active && (
+                  <Notes
+                    roomId={room.id}
+                    user={user}
+                    host={host}
+                    members={room.members}
+                    summary={room.notes.summary}
+                    epoch={room.notes.epoch}
+                    live={live}
+                  />
+                )}
+              </motion.main>
+            ) : (
+              <motion.main
+                key="plan"
+                className="plan"
+                initial={{ opacity: 0, x: 30 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 30 }}
+                transition={{ duration: 0.25 }}
+              >
+                {user && me?.active && (
+                  <Planning
+                    key={`plan-${room.id}`}
+                    plan={room.plan}
+                    members={room.members}
+                    uid={user.uid}
+                    owner={room.owner}
+                    update={async (body) =>
+                      acceptRoom(await api<Room>("/rooms/" + room.id + "/plan", body))
+                    }
+                    privateView={room.private_checkins}
+                    extras={
+                      <>
+                        <Enquiries
+                          enquiries={room.enquiries}
+                          proposalRevision={
+                            room.plan.proposal?.status === "approved"
+                              ? room.plan.proposal.revision
+                              : null
+                          }
+                          canDraft={room.plan.proposal?.status === "approved"}
+                          members={room.members}
+                          uid={user.uid}
+                          isOwner={user.uid === room.owner}
+                          update={async (body) =>
+                            acceptRoom(
+                              await api<Room>("/rooms/" + room.id + "/enquiries", body),
+                            )
+                          }
+                        />
+                        <CheckIn
+                          key={`checkin-${room.id}`}
+                          call={(method, path, body) =>
+                            api("/rooms/" + room.id + "/checkin" + path, body, method)
+                          }
+                        />
+                      </>
+                    }
+                    proposals={
+                      <DecisionBoard
+                        key={`proposals-${room.id}`}
+                        part="proposals"
+                        board={room.board}
+                        members={room.members}
+                        uid={user.uid}
+                        owner={room.owner}
+                        update={async (body) =>
+                          acceptRoom(await api<Room>("/rooms/" + room.id + "/board", body))
+                        }
+                      />
+                    }
+                  />
+                )}
+              </motion.main>
             )}
-          </section>
+          </AnimatePresence>
+          {confirmPip && (
+            <div className="modal" role="dialog" aria-modal="true" aria-labelledby="pip-on-title">
+              <div className="modal-card">
+                <h2 id="pip-on-title">Turn on Pip for this room?</h2>
+                <ul className="fine">
+                  <li>Pip writes down what people say, but only people who tap “Let Pip hear me”.</li>
+                  <li>Everyone sees when Pip is on and who it hears.</li>
+                  <li>Say “Hey Pip, …” to ask it something. It answers out loud.</li>
+                  <li>Notes are kept for 30 days. You can delete them at any time.</li>
+                </ul>
+                <button className="btn-teal" onClick={() => void switchPip(true)}>
+                  Turn on Pip
+                </button>{" "}
+                <button className="btn-ghost" onClick={() => setConfirmPip(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {pipOn && me && !me.consent && !askLater && (
+            <p role="status" className="toast optin">
+              Pip is on in this room. It only hears people who opt in.
+              <button className="btn-teal btn-small" onClick={() => void setConsent(true)}>
+                Let Pip hear me
+              </button>
+              <button className="btn-link" onClick={() => setAskLater(true)}>
+                Not now
+              </button>
+            </p>
+          )}
+          {planNudge && view === "room" && (
+            <p role="status" className="toast">
+              Voice ended. Pick up where you left off.
+              <button
+                className="btn-light btn-small"
+                onClick={() => {
+                  setView("plan");
+                  setPlanNudge(false);
+                }}
+              >
+                See the plan
+              </button>
+            </p>
+          )}
           {user && me?.active && !leavingRoom && (
             <Voice
-              consent={me.consent}
+              pipOn={pipOn}
+              ai={ai}
               key={`voice-${room.id}`}
               roomId={room.id}
               user={user}
               members={room.members}
+              onJoined={(joined) => {
+                if (wasJoined.current && !joined) setPlanNudge(true);
+                wasJoined.current = joined;
+                setVoiceJoined(joined);
+              }}
+              onPeers={setPeers}
+              onAiState={setAi}
             />
           )}
-          <section>
-            <h2>AI listening consent</h2>
-            <p>
-              Human voice is independent of AI. Enable consent to use Talk to
-              AI.
-            </p>
-            <label>
-              <input
-                type="checkbox"
-                disabled={savingConsent}
-                checked={me?.consent || false}
-                onChange={(e) => {
-                  setSavingConsent(true);
-                  void api<Room>("/rooms/" + roomId + "/consent", {
-                    consent: e.target.checked,
-                  })
-                    .then(acceptRoom)
-                    .catch(() => setError("Could not update consent."))
-                    .finally(() => setSavingConsent(false));
-                }}
-              />{" "}
-              Allow AI listening when available
-            </label>
-          </section>
-          {user && me?.active && (
-            <DecisionBoard
-              key={`board-${room.id}`}
-              board={room.board}
-              members={room.members}
-              uid={user.uid}
-              owner={room.owner}
-              update={async (body) =>
-                acceptRoom(
-                  await api<Room>("/rooms/" + room.id + "/board", body),
-                )
-              }
-            />
-          )}
-          {user && me?.active && (
-            <Planning
-              key={`plan-${room.id}`}
-              plan={room.plan}
-              members={room.members}
-              uid={user.uid}
-              owner={room.owner}
-              update={async (body) =>
-                acceptRoom(
-                  await api<Room>("/rooms/" + room.id + "/plan", body),
-                )
-              }
-            />
-          )}
-          <button
-            onClick={() => {
-              setLeavingRoom(true);
-              void api("/rooms/" + roomId + "/leave", {})
-                .then(() => {
-                  setLeft(true);
-                  setRoom(null);
-                })
-                .catch(() => setError("Could not leave room."))
-                .finally(() => setLeavingRoom(false));
-            }}
-          >
-            Leave room
-          </button>
         </>
       )}
-    </main>
+    </div>
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);

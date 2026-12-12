@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from datetime import timedelta
 from functools import lru_cache
+from types import SimpleNamespace
 from typing import Annotated
 
 import firebase_admin
@@ -20,10 +21,13 @@ from livekit import api as livekit_api
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+import enquiry
 import integrations
 import planning
+import private
+import usage
 from config import ConfigurationError, livekit_settings
-from decision_board import BoardAction
+from decision_board import BoardAction, SetPreference, SuggestBudget
 from decision_board import apply as apply_board
 from decision_board import snapshot as board_snapshot
 
@@ -81,6 +85,25 @@ class VoiceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class PipSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+class Meta(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=60)
+    agenda: str = Field(default="", max_length=600)
+
+
+class SuggestionReply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    accept: bool
+
+
+SUGGESTION_TTL = 600  # seconds a "Pip heard…" suggestion stays offered
+
+
 @router.post("/rooms/{room_id}/voice")
 def voice_token(room_id: str, body: VoiceRequest, uid: User, response: Response):
     get_room(room_id, uid)  # Firebase UID and active membership, never caller identity.
@@ -120,14 +143,28 @@ def member(uid, name, role="member"):
     }
 
 
-def public(room_id, data):
+def public(room_id, data, viewer=None):
+    now = time.time()
     return {
         "id": room_id,
         "template": data["template"],
         "revision": data["revision"],
         "owner": data["owner"],
+        "title": data.get("title", "Travel room"),
+        "agenda": data.get("agenda", ""),
+        "pip": data.get("pip", {"on": False}),
+        "notes": {"summary": "", "epoch": 0} | data.get("notes", {}),
+        # A suggestion comes from one person's own words: only they see and answer it.
+        "suggestions": [
+            x
+            for x in data.get("suggestions", [])
+            if x["uid"] == viewer and now - x["at"] < SUGGESTION_TTL
+        ],
         "board": board_snapshot(data.get("board")),
         "plan": planning.snapshot(data.get("plan")),
+        "enquiries": enquiry.snapshot(data),
+        # Unattributed counts only; private notes (data["private"]) never leave here.
+        "private_checkins": private.group_view(data),
         "members": [
             {
                 **{k: v for k, v in m.items() if k != "last_seen"},
@@ -159,6 +196,7 @@ def change(
     turn_id=None,
     turn_active=None,
     calendar=None,
+    draft=None,
 ):
     data = document.get(transaction=transaction, timeout=10).to_dict()
     if not data:
@@ -178,19 +216,53 @@ def change(
             data["members"][uid].update(active=False, consent=False)
         elif action == "consent":
             data["members"][uid]["consent"] = body.consent
+        elif action in {"pip", "meta"}:
+            if data["owner"] != uid:
+                raise HTTPException(403, "Only the host can change this.")
+            if action == "pip":
+                data["pip"] = {"on": body.on, "by": uid, "at": time.time()}
+            else:
+                data.update(title=body.title, agenda=body.agenda)
+        elif action == "suggestion":
+            offered = data.get("suggestions", [])
+            found = next(
+                (x for x in offered if x["id"] == body.id and x["uid"] == uid), None
+            )
+            if not found or time.time() - found["at"] >= SUGGESTION_TTL:
+                raise HTTPException(404, "That suggestion has expired.")
+            data["suggestions"] = [x for x in offered if x is not found]
+            if body.accept:
+                budget = planning.confirmed_budget(data)
+                apply_board(data, uid, suggested_action(found))
+                planning.sync_intent(data, budget)
         elif action == "presence":
             data["members"][uid]["last_seen"] = time.time()
         elif action == "board":
+            if turn_id and not data.get("pip", {}).get("on"):
+                raise HTTPException(403, "Pip is off in this room.")
             budget = planning.confirmed_budget(data)
             apply_board(data, uid, body, turn_id=turn_id, turn_active=turn_active)
             planning.sync_intent(data, budget)
-        elif action == "plan":
-            if turn_id and (not data["members"][uid]["consent"] or not turn_active()):
+        elif action in {"plan", "enquiry"}:
+            if turn_id and (
+                not data["members"][uid]["consent"]
+                or not data.get("pip", {}).get("on")
+                or not turn_active()
+            ):
                 raise HTTPException(403, "AI turn is no longer authorized.")
-            planning.apply(data, uid, body, calendar)
+            if action == "plan":
+                planning.apply(data, uid, body, calendar)
+            else:
+                enquiry.apply(data, uid, body, draft)
     data["revision"] += 1
     transaction.set(document, data)
-    return public(document.id, data)
+    return public(document.id, data, uid)
+
+
+def suggested_action(suggestion: dict):
+    if suggestion["kind"] == "preference":
+        return SetPreference(destination=suggestion["destination"])
+    return SuggestBudget(budget_per_person_inr=suggestion["budget_per_person_inr"])
 
 
 def transact(fn, room_id, *args, **kwargs):
@@ -205,9 +277,16 @@ def transact(fn, room_id, *args, **kwargs):
 def mutate(room_id, uid, action, body=None, **turn):
     """Member write; voice tools pass turn_id/turn_active for consent checks.
     Free text bound for shared room state is screened first (browser and voice)."""
-    text = [getattr(body, f, None) for f in ("destination", "title")]
-    if action == "board" and any(text):
-        integrations.screen_or_raise(" ".join(t for t in text if t))
+    text = [getattr(body, f, None) for f in ("destination", "title", "agenda")]
+    if action in {"board", "meta"} and any(text):
+        token = usage.ROOM.set(
+            room_id
+        )  # API requests have no room context of their own
+        try:
+            integrations.screen_or_raise(" ".join(t for t in text if t))
+        finally:
+            usage.ROOM.reset(token)
+            usage.flush(room_id)
     return transact(change, room_id, uid, action, body, **turn)
 
 
@@ -245,12 +324,15 @@ def create_room(body: Named, uid: User):
         "revision": 1,
         "invite_hash": hashlib.sha256(invite.encode()).hexdigest(),
         "members": {uid: member(uid, body.name, "owner")},
+        "title": "Travel room",
+        "agenda": "",
+        "pip": {"on": False},
     }
     try:
         document.create(data, timeout=10)
     except GoogleAPICallError:
         raise HTTPException(503, "Room storage unavailable.") from None
-    return {"room": public(document.id, data), "invite": invite}
+    return {"room": public(document.id, data, uid), "invite": invite}
 
 
 @router.get("/rooms/{room_id}")
@@ -260,7 +342,7 @@ def get_room(room_id: str, uid: User):
     except GoogleAPICallError:
         raise HTTPException(503, "Room storage unavailable.") from None
     require_member(data, uid)
-    return public(room_id, data)
+    return public(room_id, data, uid)
 
 
 @router.post("/rooms/{room_id}/join")
@@ -276,6 +358,20 @@ def leave_room(room_id: str, uid: User):
 @router.post("/rooms/{room_id}/consent")
 def consent(room_id: str, body: Consent, uid: User):
     return mutate(room_id, uid, "consent", body)
+
+
+@router.post("/rooms/{room_id}/meta")
+def edit_meta(room_id: str, body: Meta, uid: User):
+    get_room(room_id, uid)  # non-members never reach the scanner
+    return mutate(room_id, uid, "meta", body)
+
+
+@router.post("/rooms/{room_id}/suggestions/{suggestion_id}")
+def answer_suggestion(
+    room_id: str, suggestion_id: str, body: SuggestionReply, uid: User
+):
+    reply = SimpleNamespace(id=suggestion_id, accept=body.accept)
+    return mutate(room_id, uid, "suggestion", reply)
 
 
 @router.post("/rooms/{room_id}/board")
@@ -303,13 +399,43 @@ def edit_plan(room_id: str, body: planning.PlanAction, uid: User):
     return room
 
 
+def act_enquiry(room_id: str, uid: str, body, **turn):
+    """Browser and voice path: screening and drafting run before the transaction,
+    which re-checks everything; queued sends and reply checks go to the runner."""
+    try:
+        data = ref(room_id).get(timeout=10).to_dict()
+    except GoogleAPICallError:
+        raise HTTPException(503, "Room storage unavailable.") from None
+    require_member(data, uid)
+    if isinstance(body, enquiry.SendEnquiry) and not integrations.email_enabled():
+        raise HTTPException(503, "Email sending is not configured.")
+    token = usage.ROOM.set(room_id)
+    try:
+        draft = enquiry.prepare(data, uid, body)
+    finally:
+        usage.ROOM.reset(token)
+        usage.flush(room_id)
+    room = transact(change, room_id, uid, "enquiry", body, draft=draft, **turn)
+    enquiry.schedule(room_id, room, system_mutate)
+    return room
+
+
+@router.post("/rooms/{room_id}/enquiries")
+def edit_enquiries(room_id: str, body: enquiry.EnquiryAction, uid: User):
+    return act_enquiry(room_id, uid, body)
+
+
 @router.get("/rooms/{room_id}/events")
 def events(room_id: str, uid: User):
     get_room(room_id, uid)  # authorize before opening stream
 
+    import transcript  # imports this module
+
     async def stream():
         # Short streams force fresh token verification on reconnect. Each stream
         # starts with an authoritative snapshot; no in-memory event history.
+        # New transcript lines follow each snapshot (a query, not a re-read).
+        seen = time.time() - 600
         try:
             for tick in range(20):
                 if tick % 5 == 0:
@@ -317,6 +443,10 @@ def events(room_id: str, uid: User):
                 else:
                     snapshot = await run_in_threadpool(get_room, room_id, uid)
                 yield "data: " + json.dumps(snapshot) + "\n\n"
+                lines = await run_in_threadpool(transcript.since, room_id, seen)
+                if lines:
+                    seen = lines[-1]["at"]
+                    yield "event: lines\ndata: " + json.dumps(lines) + "\n\n"
                 await asyncio.sleep(3)
         except HTTPException:
             yield "event: unavailable\ndata: {}\n\n"

@@ -72,3 +72,31 @@ def gemini_settings() -> GeminiSettings:
             required("GOOGLE_CLOUD_LOCATION"),
         )
     return GeminiSettings(provider, model, api_key=required("GOOGLE_API_KEY"))
+
+
+@dataclass(frozen=True)
+class PipSettings:
+    """Always-on Pip: per-person speech-to-text, a Gemini text model, Cloud TTS."""
+
+    project: str
+    model: str
+    location: str
+    stt_model: str
+    stt_location: str
+    stt_languages: list[str]
+    tts_voice: str
+
+
+def pip_settings() -> PipSettings:
+    return PipSettings(
+        project=required("GOOGLE_CLOUD_PROJECT"),
+        # Defaults to the research Flash model; answers need a fast text model.
+        # Measured 2026-12-12 on the global endpoint: Flash-Lite answered with tools in
+        # 0.8-2.5 s; 3.8 Flash in 5-9 s with frequent ~20 s stalls.
+        model=os.getenv("GEMINI_PIP_MODEL", "gemini-3.5-flash-lite"),
+        location=os.getenv("GEMINI_PIP_LOCATION", "global"),
+        stt_model=os.getenv("PIP_STT_MODEL", "chirp_3"),
+        stt_location=os.getenv("PIP_STT_LOCATION", "us"),
+        stt_languages=os.getenv("PIP_STT_LANGUAGES", "en-IN").split(","),
+        tts_voice=os.getenv("PIP_TTS_VOICE", "en-IN-Chirp3-HD-Achernar"),
+    )

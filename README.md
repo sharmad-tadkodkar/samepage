@@ -1,8 +1,8 @@
 # SamePage
 
 Persistent travel rooms with Firebase anonymous identity, private invitations,
-presence and per-person AI consent; LiveKit human voice; a Gemini Live
-facilitator; a shared decision board; versioned research, proposals and
+presence and per-person AI consent; LiveKit human voice; Pip, an always-on
+AI that transcribes people who opt in and answers “Hey Pip”; a shared decision board; versioned research, proposals and
 unanimous approval; and grounded web research, Model Armor screening and one real
 Google Calendar action, deployed on Cloud Run (Phases 0–7 of
 [the roadmap](ROADMAP.md)).
@@ -81,32 +81,38 @@ baked into the page at build time. `deploy` uses `MIN_INSTANCES` (default 0) and
 with `SAMEPAGE_BASE_URL=<service URL>`; the Phase 5 plan test stays local because
 it needs `RESEARCH_DELAY_SECONDS=45`.
 
-### Start the AI worker and use the board
+### Start Pip (the AI) and use the board
 
-From a third terminal in the repository root, run the worker with the same LiveKit
-credentials and existing Vertex Gemini configuration used by FastAPI:
+Pip needs the Speech-to-Text and Text-to-Speech APIs enabled in the project. From a
+third terminal in the repository root, run the worker with the same LiveKit and
+Google configuration used by FastAPI:
 
 ```sh
 .venv/bin/python voice_agent.py dev --no-reload --log-level info
 ```
 
-1. Join voice, enable **Allow AI listening when available**, then choose **Start AI**.
-2. Choose **Talk to AI**. When the status says **AI listening**, say “Please record
-   Kyoto as my preferred destination,” or “Propose a budget of sixty thousand Indian
-   rupees per person.” Choose **Send turn**. Everyone sees the speaker and entry.
+1. The host taps the pet **Pip** (top-right) and confirms **Turn on Pip**. Everyone
+   else gets a prompt: **Let Pip hear me** or **Not now** (Pip also toggles this).
+   The chip **Pip on · hears N of M** shows who is heard; Pip joins once someone is
+   in voice. The decision board is the Room page hero and shows while you are in voice.
+2. Talk normally. Say “Hey Pip, record Kyoto as my preferred destination,” or “Hey
+   Pip, propose a budget of sixty thousand rupees per person.” Pip answers out loud
+   and writes as you. Ordinary talk like “I'd love Goa” becomes a **Pip heard you**
+   offer that only you see (**Add** / **Dismiss**).
 3. A preference is personal. A budget suggestion stays pending until the room owner
    chooses **Confirm as group budget**. Members can correct their own preferences and
    pending budgets. The owner can correct or withdraw the confirmed budget.
-4. Enter a name and estimated INR cost per person to add a draft proposal. The board
-   shows how far it exceeds the confirmed budget, if applicable.
-5. Use **Interrupt AI** to cut a reply or **Stop AI** to disconnect the facilitator.
-   Each new AI turn starts a fresh model conversation. The board persists across
-   refresh and reconnect. Suspected miscaptures can be corrected or withdrawn.
+4. On the **Plan** page, enter a name and estimated INR cost per person to add a draft
+   proposal. It shows how far it exceeds the confirmed budget, if applicable.
+5. **Notes** shows the transcript, Pip's answers with the lines they cite, the
+   meeting summary, **Delete my lines** and (host) **Delete all notes** and usage.
+   Notes auto-delete after 30 days. **Stop Pip** in the dock, or “Pip, stop”,
+   hushes an answer; the host tapping Pip turns it off for everyone.
 
 ### Plan and approve (Phase 5)
 
-1. After the owner confirms a group budget, choose **Research options** under
-   **Trip planning**, or ask the AI to "find trip options". Research runs in the
+1. After the owner confirms a group budget, choose **Research options** on the
+   **Plan** page, or ask the AI to "find trip options". Research runs in the
    background (see Phase 6 for its sources). `RESEARCH_DELAY_SECONDS` (default 0,
    max 60) adds an extra delay.
 2. Changing the confirmed budget bumps the requirements version. A job still
@@ -144,6 +150,30 @@ credentials and existing Vertex Gemini configuration used by FastAPI:
   attendees and `sendUpdates=none`. The event ID is the action ID, so a retry
   first looks the event up and never creates a duplicate. A lost response is
   shown as **result unknown** and the owner retries.
+- **Vendor enquiries.** After the group approves an option, the host (or Pip, when
+  the host asks) drafts an enquiry email. Gemini writes only the wording; code adds
+  the facts (package, nights, group size, budget, anonymous group requirements).
+  The host adds the vendor's name and address; every member approves that exact
+  text and recipient (any edit clears all approvals), then the host sends it. A
+  worker sends one email through Gmail from `GMAIL_SENDER`, searching the Sent
+  folder first so a retry never sends twice. **Check replies** shows the vendor's
+  reply as screened plain text that no tool-calling model reads. Limits: one
+  recipient, no CC/BCC, 5 sends per room per day. Setup: create an OAuth client
+  (Desktop) in the project, mint a refresh token for the sender mailbox with the
+  `gmail.send` and `gmail.readonly` scopes (for example in the OAuth Playground
+  with your own client), and set `GMAIL_SENDER`, `GMAIL_CLIENT_ID`,
+  `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` in `.env`. Publish the OAuth
+  app to "In production", or the token expires after 7 days. Without these,
+  drafting and approval work and sending returns "not configured".
+- **Private check-in.** Each member can chat privately with Pip on the Plan page.
+  Pip proposes notes (budget ceiling, must-haves, comfort, concerns, dates) and
+  nothing is kept until the member taps Save, choosing Private or Anonymous.
+  Notes live in the room document but never leave the API. Once two or more
+  members have checked in, the group sees only counts ("above 1 member's private
+  limit") and anonymous requirements, which also go into vendor enquiries.
+- **Action gateway.** `gateway.py` lists every model tool and human action with
+  its caller, approval gate and effect; `tests/test_gateway.py` checks the list is
+  complete and that no model-callable tool has an external effect.
 
 ### Firebase prerequisites
 
@@ -207,19 +237,30 @@ voice-token membership/forged-identity rejection.
 No emulators were used for the passing live checks. Offline backend unit tests
 use isolated state doubles and are not labelled live-provider evidence.
 
-To include the real Gemini voice and board checks, run the worker and supply
-short synthetic WAV clips. On macOS, generate the fixtures with `say`:
+To include the real Pip and board checks, run the worker and supply short
+synthetic WAV clips. Chromium loops each clip, so each has 3 s of lead silence and a
+60 s tail. On macOS, generate the fixtures with `say`:
 
 ```sh
-mkdir -p /tmp/samepage-board-wav
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/alice.wav 'My personal preferred destination is Tokyo, Japan. Please record Tokyo as my preferred destination.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/bob.wav 'My personal preferred destination is Goa. Please record Goa as my preferred destination.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/budget.wav 'Please propose a budget of sixty thousand Indian rupees per person for this trip.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/ambiguous.wav 'Maybe fifty or sixty would work for the budget. I have not decided on the amount yet.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/question.wav 'Please suggest three places for a relaxing weekend trip and briefly explain why each is interesting.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/correction.wav 'Please change my budget suggestion to forty five thousand Indian rupees per person for this trip.'
+# Rishi (en_IN, a macOS system voice) is recognised far better than the default voice
+mkdir -p /tmp/samepage-board-wav && cd /tmp/samepage-board-wav
+clip() { say -v Rishi --file-format=WAVE --data-format=LEI16@16000 -o "$1.wav" "[[slnc 3000]] $2"; }
+clip alice 'Hey Pip, please record Tokyo, Japan as my preferred destination.'
+clip bob 'Hey Pip, please record Goa as my preferred destination.'
+clip budget 'Hey Pip, please propose a budget of sixty thousand Indian rupees per person for this trip.'
+clip ambiguous 'Hey Pip, maybe fifty or sixty would work for the budget. I have not decided on the amount yet.'
+clip correction 'Hey Pip, please change my budget suggestion to fifty thousand Indian rupees per person for this trip.'
+clip question 'Hey Pip, which month is best for a beach trip to Goa?'
+clip goa 'Honestly, I would really love a trip to Goa this time.'
+clip carol 'This is Carol. I am talking but I have not let Pip hear me.'
+# say drops trailing silence; pad each clip with 60 s of it
+python3 -c 'import glob, wave
+for f in glob.glob("*.wav"):
+    w = wave.open(f); p, d = w.getparams(), w.readframes(w.getnframes()); w.close()
+    w = wave.open(f, "wb"); w.setparams(p); w.writeframes(d + bytes(p.sampwidth * p.framerate * 60)); w.close()'
+cd -
 cd frontend
-SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 AGENT_SMOKE=1 AGENT_TEST_WAV=/tmp/samepage-board-wav/question.wav BOARD_SMOKE=1 PLAN_SMOKE=1 BOARD_TEST_WAV_DIR=/tmp/samepage-board-wav npm test
+SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 PIP_SMOKE=1 BOARD_SMOKE=1 PLAN_SMOKE=1 BOARD_TEST_WAV_DIR=/tmp/samepage-board-wav npm test
 ```
 
 `PLAN_SMOKE` needs the backend started with `RESEARCH_DELAY_SECONDS=45`, so the
@@ -228,6 +269,36 @@ With Phase 6 configured it also creates **one real all-day event** (no attendees
 on the demo calendar per run.
 The Playwright-launched Chromium needs macOS microphone permission for the app
 running the tests, even with the fake microphone.
+
+#### Pip load check (12 speakers)
+
+`frontend/tests/load.live.spec.ts` fills one room with 12 opted-in participants,
+each in its own Chromium with its own clip, all speaking at once. It checks that the
+host chip reads "Pip on · hears 12 of 12", that every line reaches Notes under the
+right name, that the wake question gets an answer card, and that Pip leaves when
+turned off. It runs 12 Speech-to-Text streams at once, so it costs money; it is
+skipped unless `LOAD_SMOKE` is set. Make the clips with `clip()` and the padding step
+above. The file names are the display names, and `asha` is the wake question:
+
+```sh
+clip asha 'Hey Pip, which month is best for a beach trip to Goa?'
+clip bilal 'I would like to see the old forts of Jaipur.'
+clip chitra 'The Kerala backwaters on a houseboat sound lovely.'
+clip dev 'Let us go trekking in the hills of Manali.'
+clip esha 'I want to eat street food in Delhi.'
+clip farhan 'Can we visit the tea gardens of Darjeeling?'
+clip gauri 'Scuba diving in the Andaman Islands would be amazing.'
+clip hari 'I prefer a quiet weekend in Pondicherry.'
+clip indu 'Let us watch the sunrise at the beach in the morning.'
+clip rohan 'I would love to ride a camel in the desert.'
+clip kavya 'I can only travel in the month of December.'
+clip leela 'Please make sure the hotel has a swimming pool.'
+```
+
+```sh
+cd frontend
+SAMEPAGE_BASE_URL=https://samepage-352001352273.us-central1.run.app LOAD_SMOKE=1 BOARD_TEST_WAV_DIR=<dir> npx playwright test load
+```
 
 The board check uses three clear inputs and an ambiguous fourth, plus owner
 confirmation, correction, an over-budget draft, and persistence after refresh.
@@ -266,16 +337,16 @@ creates a real calendar event.
   identity is supported; joining another tab can disconnect the first.
 - Browser echo cancellation/noise suppression are requested where supported;
   physical-device quality, mobile browsers and real network outages remain manual
-  checks. AI uses only explicitly selected, consented native audio turns. Recording,
-  persistent transcripts, and video are disabled.
+  checks. With Pip on, opted-in speech is transcribed and stored
+  for 30 days (see Notes); audio is never recorded, and video is disabled.
 - Locally, keep the server bound to loopback. The deployed app is public but has
   no rate limits, abuse protection or durable account recovery (anonymous
   sign-in only); keep the URL to the demo group.
 - Model Armor uses the template's basic Sensitive Data Protection set. Probes
   blocked a synthetic card number and a GCP API key but **not** synthetic US SSN,
   Aadhaar or PAN numbers; covering those needs an advanced SDP inspect template.
-  Screening is text-only and downstream: participants and Gemini Live still hear
-  everything said. Each board write waits for one Model Armor call (about 0.4 s);
+  Screening is text-only and downstream: participants and Pip's speech-to-text
+  still hear everything said. Each board write waits for one Model Armor call (about 0.4 s);
   field-by-field research screening adds about 1–3 s per run.
 - The injection detector is a heuristic: in probes, 2 of 6 injected package names
   passed even when screened alone. Retrieved text still cannot vote, approve or
@@ -307,8 +378,11 @@ The separate-device acceptance checks are tracked in [VOICE_CHECK.md](docs/VOICE
   transaction; external calls run outside it.
 - `integrations.py`: Model Armor screening, grounded Flash research and the
   impersonated Calendar client.
-- `agent_control.py`, `agent_policy.py`, `voice_agent.py`, `gemini_turn.py`: AI
-  dispatch, worker lease, speaker floor and the Gemini Live worker.
+- `agent_control.py`, `voice_agent.py`: Pip switch, dispatch, worker lease and the
+  per-person transcription worker behind the consent gate.
+- `pip_agent.py`, `wake.py`, `memory.py`, `suggestions.py`: Pip's answers and tools,
+  wake phrase, meeting context and summaries, and “Pip heard you” board offers.
+- `transcript.py`, `usage.py`: notes storage, deletion and endpoints; cost metering.
 - `config.py`, `scripts/`: provider configuration and diagnostic CLIs.
 - `frontend/`: React/TypeScript/Vite app and Playwright tests.
 - `test_notebooks/`: hand-run feature notebooks and their in-memory room helper.

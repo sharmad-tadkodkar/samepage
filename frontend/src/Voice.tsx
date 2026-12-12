@@ -10,15 +10,22 @@ import {
   Track,
 } from "livekit-client";
 import type { User } from "firebase/auth";
-import Facilitator from "./Facilitator";
+import type { AiState } from "./Pet";
+import { Icon, initials, tone } from "./ui";
+
+const PIP = "samepage-ai";
 
 type Props = {
   roomId: string;
   user: User;
   members: { id: string; name: string }[];
-  consent: boolean;
+  pipOn: boolean;
+  ai: AiState | null;
+  onJoined?: (joined: boolean) => void;
+  onPeers?: (peers: Peer[]) => void;
+  onAiState?: (state: AiState | null) => void;
 };
-type Peer = { id: string; muted: boolean; speaking: boolean };
+export type Peer = { id: string; muted: boolean; speaking: boolean };
 type Session = {
   room: Room;
   mic?: LocalAudioTrack;
@@ -37,7 +44,16 @@ function removePlayback(current: Session, sid: string) {
   current.playback.delete(sid);
 }
 
-export default function Voice({ roomId, user, members, consent }: Props) {
+export default function Voice({
+  roomId,
+  user,
+  members,
+  pipOn,
+  ai,
+  onJoined,
+  onPeers,
+  onAiState,
+}: Props) {
   const [activeRoom, setActiveRoom] = useState<Room | null>(null);
   const session = useRef<Session | null>(null),
     audio = useRef<HTMLDivElement>(null);
@@ -48,6 +64,44 @@ export default function Voice({ roomId, user, members, consent }: Props) {
     [muted, setMuted] = useState(false),
     [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [peers, setPeers] = useState<Peer[]>([]);
+  useEffect(() => onJoined?.(joined), [joined]);
+  useEffect(() => onPeers?.(peers), [peers]);
+  const pipHere = peers.some((p) => p.id === PIP);
+  // While Pip is on but not in the call, people in voice bring it in; the server
+  // dedupes dispatches, so every client retrying every 20 s is safe.
+  useEffect(() => {
+    if (!joined || !pipOn || pipHere) return;
+    const bring = async () => {
+      await fetch(`/api/v1/rooms/${encodeURIComponent(roomId)}/agent`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + (await user.getIdToken()),
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      }).catch(() => {});
+    };
+    const first = setTimeout(bring, 500);
+    const again = setInterval(bring, 20000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(again);
+    };
+  }, [joined, pipOn, pipHere]);
+  async function hush() {
+    const room = session.current?.room;
+    const sid = room?.remoteParticipants.get(PIP)?.sid;
+    if (!room || !sid) return;
+    // The worker ignores RPCs not addressed to its current session (see voice_agent.py).
+    await room.localParticipant
+      .performRpc({
+        destinationIdentity: PIP,
+        method: "samepage.ai",
+        payload: JSON.stringify({ action: "hush", to: sid }),
+        responseTimeout: 8000,
+      })
+      .catch(() => setError("Could not stop Pip. Say “Pip, stop” instead."));
+  }
 
   function dispose(current: Session) {
     current.abort.abort();
@@ -62,6 +116,7 @@ export default function Voice({ roomId, user, members, consent }: Props) {
     session.current = null;
     if (current) dispose(current);
     audio.current?.replaceChildren();
+    onAiState?.(null);
     setJoined(false);
     setBusy(false);
     setMuted(false);
@@ -108,6 +163,12 @@ export default function Voice({ roomId, user, members, consent }: Props) {
         })),
       );
       setMuted(!current.room.localParticipant.isMicrophoneEnabled);
+      const raw = current.room.remoteParticipants.get(PIP)?.attributes["samepage.ai"];
+      try {
+        onAiState?.(raw ? JSON.parse(raw) : { state: "off", hearing: [] });
+      } catch {
+        onAiState?.({ state: "off", hearing: [] });
+      }
     };
     try {
       if (!window.isSecureContext || !navigator.mediaDevices)
@@ -188,6 +249,7 @@ export default function Voice({ roomId, user, members, consent }: Props) {
       });
       for (const event of [
         RoomEvent.ParticipantConnected,
+        RoomEvent.ParticipantAttributesChanged,
         RoomEvent.ActiveSpeakersChanged,
         RoomEvent.TrackMuted,
         RoomEvent.TrackUnmuted,
@@ -288,74 +350,88 @@ export default function Voice({ roomId, user, members, consent }: Props) {
       if (session.current === current) setBusy(false);
     }
   }
+  const label = (id: string) =>
+    id === PIP
+      ? "Pip"
+      : members.find((m) => m.id === id)?.name || "Participant";
+  const connecting = busy && !joined;
   return (
-    <section aria-label="Voice room">
-      <h2>Room audio</h2>
-      <p role="status">{status}</p>
-      <p>
-        Wear headphones. Your microphone is shared only after you choose Join
-        voice. AI listens only during an explicitly selected, consenting turn.
-      </p>
-      {error && <p role="alert">{error}</p>}
-      <button disabled={busy || joined} onClick={() => void join()}>
-        Join voice
-      </button>
-      <button disabled={!session.current} onClick={leave}>
-        {busy && !joined ? "Cancel voice connection" : "Leave voice"}
-      </button>
+    <section aria-label="Voice room" className="dock glass">
+      <h2 className="sr-only">Room audio</h2>
+      {peers.length > 0 && (
+        <ul className="avatars" aria-label="Voice participants">
+          {peers.map((p) => (
+            <li
+              key={p.id}
+              className={`avatar tone-${p.id === PIP ? "ai" : tone(p.id)}`}
+              title={label(p.id) + (ai?.hearing.includes(p.id) ? " · heard by Pip" : "")}
+              data-voice-participant={p.id}
+              data-speaking={p.speaking}
+              data-muted={p.muted}
+              data-heard={Boolean(ai?.hearing.includes(p.id))}
+            >
+              <span aria-hidden="true">{p.id === PIP ? "Pip" : initials(label(p.id))}</span>
+              <span className="sr-only">
+                {label(p.id)}
+                {p.id === user.uid ? " (you)" : ""} ·{" "}
+                {p.muted ? "microphone muted" : p.speaking ? "speaking" : "microphone on"}
+                {ai?.hearing.includes(p.id) ? " · heard by Pip" : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="dock-col">
+        <button
+          className={joined ? "btn-rose" : connecting ? "btn-ghost" : "btn-teal"}
+          onClick={() => (joined || connecting ? leave() : void join())}
+        >
+          <Icon name={joined || connecting ? "leave" : "headphones"} />
+          {joined ? "Leave voice" : connecting ? "Cancel voice connection" : "Join voice"}
+        </button>
+        <span className="caption" role="status">
+          {status}
+        </span>
+      </div>
       {joined && (
-        <button disabled={busy} onClick={() => void toggleMute()}>
-          {muted ? "Unmute microphone" : "Mute microphone"}
+        <button
+          className={muted ? "btn-rose btn-icon" : "btn-ghost btn-icon"}
+          disabled={busy}
+          aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+          title={muted ? "Unmute microphone" : "Mute microphone"}
+          onClick={() => void toggleMute()}
+        >
+          <Icon name={muted ? "micOff" : "mic"} />
         </button>
       )}
       {playbackBlocked && (
         <button
+          className="btn-amber"
           onClick={() => {
             void session.current?.room
               .startAudio()
               .then(() => setPlaybackBlocked(false))
               .catch(() =>
-                setError(
-                  "Audio playback is blocked. Check browser sound settings.",
-                ),
+                setError("Audio playback is blocked. Check browser sound settings."),
               );
           }}
         >
+          <Icon name="speaker" />
           Enable audio playback
         </button>
       )}
-      <ul aria-label="Voice participants">
-        {peers.map((p) => (
-          <li
-            key={p.id}
-            data-voice-participant={p.id}
-            data-speaking={p.speaking}
-            data-muted={p.muted}
-          >
-            {p.id === "samepage-ai"
-              ? "SamePage AI"
-              : members.find((m) => m.id === p.id)?.name || "Participant"}
-            {p.id === user.uid ? " (you)" : ""} ·{" "}
-            {p.muted
-              ? "microphone muted"
-              : p.speaking
-                ? "speaking"
-                : "microphone on"}
-          </li>
-        ))}
-      </ul>
       <div ref={audio} data-testid="remote-audio" />
-      <Facilitator
-        muteAgentPlayback={() => {
-          for (const item of session.current?.playback.values() || [])
-            if (item.identity === "samepage-ai") item.element.muted = true;
-        }}
-        room={activeRoom}
-        roomId={roomId}
-        user={user}
-        consent={consent}
-        members={members}
-      />
+      {ai?.state === "speaking" && (
+        <button className="btn-coral" onClick={() => void hush()}>
+          <Icon name="stop" />
+          Stop Pip
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="dock-alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

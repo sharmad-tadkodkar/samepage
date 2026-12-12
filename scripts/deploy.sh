@@ -29,10 +29,18 @@ IMAGE=$REGION-docker.pkg.dev/$PROJECT/$REPO/samepage
 API_SA=samepage-api@$PROJECT.iam.gserviceaccount.com
 WORKER_SA=samepage-worker@$PROJECT.iam.gserviceaccount.com
 SECRETS=LIVEKIT_API_KEY=samepage-livekit-api-key:latest,LIVEKIT_API_SECRET=samepage-livekit-api-secret:latest
+# Vendor enquiry mailbox (API only), used when GMAIL_REFRESH_TOKEN is set in .env.
+GMAIL_KEYS="GMAIL_CLIENT_SECRET GMAIL_REFRESH_TOKEN"
+API_SECRETS=$SECRETS
+[ -z "$(env_value GMAIL_REFRESH_TOKEN)" ] ||
+  API_SECRETS=$SECRETS,GMAIL_CLIENT_SECRET=samepage-gmail-client-secret:latest,GMAIL_REFRESH_TOKEN=samepage-gmail-refresh-token:latest
 # Non-secret settings passed to both processes.
 ENV_KEYS="LIVEKIT_URL GEMINI_PROVIDER GEMINI_LIVE_MODEL GOOGLE_CLOUD_PROJECT
 GOOGLE_CLOUD_LOCATION GEMINI_RESEARCH_MODEL GEMINI_RESEARCH_LOCATION
 MODEL_ARMOR_TEMPLATE CALENDAR_SERVICE_ACCOUNT CALENDAR_ID"
+# Optional: passed only when set in .env (config.py has defaults for the Pip ones).
+OPTIONAL_KEYS="GEMINI_PIP_MODEL GEMINI_PIP_LOCATION PIP_STT_MODEL PIP_STT_LOCATION
+PIP_STT_LANGUAGES PIP_TTS_VOICE PIP_TIMEZONE PRICES_JSON GMAIL_SENDER GMAIL_CLIENT_ID"
 
 g() { gcloud --project="$PROJECT" --quiet "$@"; }
 
@@ -43,7 +51,12 @@ grant() { # project-level role for a service account
 
 setup() {
   g services enable run.googleapis.com artifactregistry.googleapis.com \
-    cloudbuild.googleapis.com secretmanager.googleapis.com
+    cloudbuild.googleapis.com secretmanager.googleapis.com \
+    speech.googleapis.com texttospeech.googleapis.com
+  # Pip's notes expire 30 days after they are written (expire_at on each document).
+  for group in lines summaries; do
+    g firestore fields ttls update expire_at --collection-group="$group" --enable-ttl --async
+  done
   g artifacts repositories describe "$REPO" --location="$REGION" >/dev/null 2>&1 ||
     g artifacts repositories create "$REPO" --repository-format=docker --location="$REGION"
   for name in samepage-api samepage-worker; do
@@ -54,21 +67,27 @@ setup() {
   for role in roles/datastore.user roles/aiplatform.user roles/modelarmor.user roles/firebaseauth.viewer; do
     grant "$API_SA" "$role"
   done
-  # Voice worker: Firestore, Gemini Live and voice-started research, screening.
-  for role in roles/datastore.user roles/aiplatform.user roles/modelarmor.user; do
+  # Voice worker (Pip): Firestore, Gemini answers/summaries/research, screening,
+  # speech-to-text streams.
+  for role in roles/datastore.user roles/aiplatform.user roles/modelarmor.user roles/speech.client; do
     grant "$WORKER_SA" "$role"
   done
   # Only the API creates calendar events, by impersonating the calendar account.
   g iam service-accounts add-iam-policy-binding "$CALENDAR_SA" \
     --member="serviceAccount:$API_SA" --role=roles/iam.serviceAccountTokenCreator --format=none
-  for key in LIVEKIT_API_KEY LIVEKIT_API_SECRET; do
+  for key in LIVEKIT_API_KEY LIVEKIT_API_SECRET $GMAIL_KEYS; do
+    sas="$API_SA $WORKER_SA"
+    case " $GMAIL_KEYS " in *" $key "*) # optional, and only the API sends mail
+      [ -n "$(env_value "$key")" ] || continue
+      sas=$API_SA ;;
+    esac
     secret=samepage-$(echo "$key" | tr 'A-Z_' 'a-z-')
     g secrets describe "$secret" >/dev/null 2>&1 ||
       g secrets create "$secret" --replication-policy=automatic
     if [ -z "$(g secrets versions list "$secret" --filter=state:ENABLED --format='value(name)' --limit=1)" ]; then
       env_value "$key" | g secrets versions add "$secret" --data-file=- --format=none
     fi
-    for sa in "$API_SA" "$WORKER_SA"; do
+    for sa in $sas; do
       g secrets add-iam-policy-binding "$secret" --member="serviceAccount:$sa" \
         --role=roles/secretmanager.secretAccessor --format=none
     done
@@ -85,14 +104,15 @@ build() {
 }
 
 env_file() {
-  .venv/bin/python - "$1" $ENV_KEYS <<'PY'
-import json, sys
+  OPTIONAL="$OPTIONAL_KEYS" .venv/bin/python - "$1" $ENV_KEYS <<'PY'
+import json, os, sys
 from dotenv import dotenv_values
 values = dotenv_values(".env")
 env = {k: values.get(k) or "" for k in sys.argv[2:]} | {"RESEARCH_DELAY_SECONDS": "0"}
 missing = [k for k, v in env.items() if not v]
 if missing:
     sys.exit("Missing in .env: " + ", ".join(missing))
+env |= {k: values[k] for k in os.environ["OPTIONAL"].split() if values.get(k)}
 json.dump(env, open(sys.argv[1], "w"))  # JSON is valid YAML for --env-vars-file
 PY
 }
@@ -106,7 +126,7 @@ deploy() {
   # cross-instance coordination beyond Firestore transactions.
   g run deploy "$SERVICE" --image="$IMAGE:latest" --region="$REGION" \
     --service-account="$API_SA" --allow-unauthenticated \
-    --env-vars-file="$envfile" --set-secrets="$SECRETS" \
+    --env-vars-file="$envfile" --set-secrets="$API_SECRETS" \
     --no-cpu-throttling --cpu-boost --cpu=1 --memory=1Gi \
     --min-instances="${MIN_INSTANCES:-0}" --max-instances=1 --timeout=300
   g run worker-pools deploy "$POOL" --image="$IMAGE:latest" --region="$REGION" \

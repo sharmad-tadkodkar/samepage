@@ -1,13 +1,15 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { DEPLOYED } from "./base-url";
-import { changeSpeech, participant, speak } from "./voice-helpers";
+import { changeSpeech, HEARD, openPlan, openRoom, participant, quiet, speak, inviteLink } from "./voice-helpers";
 
-async function confirmBudget(owner: Page, amount: string) {
+async function confirmBudget(owner: Page, speaker: Page, amount: string) {
+  await openRoom(owner);
   const pending = owner.getByRole("article", {
     name: `₹${amount} per person`,
     exact: true,
   });
-  await expect(pending).toContainText("pending", { timeout: 30000 });
+  await expect(pending).toContainText("pending", { timeout: HEARD });
+  await quiet(speaker); // the clip loops; a repeat would bump the requirements version
   await expect(pending).toContainText("Plan Bob");
   await pending.getByRole("button", { name: "Confirm as group budget" }).click();
   await expect(pending).toContainText("confirmed");
@@ -26,18 +28,16 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
       browsers,
       "budget",
       "Plan Bob",
-      await alice.getByLabel("Invitation link").inputValue(),
+      await inviteLink(alice),
     );
-    await alice.getByRole("button", { name: "Start AI", exact: true }).click();
-    await expect(alice.getByText("AI idle", { exact: true })).toBeVisible({
-      timeout: 40000,
-    });
+    // Alice turned Pip on when she created the room; "Hey Pip, …" writes as the asker.
     await speak(bob);
-    await confirmBudget(alice, "60,000");
+    await confirmBudget(alice, bob, "60,000");
     // Ready Bob's correction clip before research starts, so the correction
     // lands while the job is still running.
     bob = await changeSpeech(bob, "correction", browsers);
 
+    await openPlan(alice);
     const research = alice.getByRole("button", { name: "Research options" });
     await research.click();
     const jobs = alice.getByRole("list", { name: "Research jobs" });
@@ -46,7 +46,8 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
     await expect(first).toHaveAttribute("data-job-status", /queued|running/);
 
     await speak(bob);
-    await confirmBudget(alice, "45,000");
+    await confirmBudget(alice, bob, "50,000");
+    await openPlan(alice);
     await expect(alice.getByText(/Requirements version 3\./)).toBeVisible();
     // Research delay plus grounded web research; the job deadline is 240 s.
     await expect(first).toHaveAttribute("data-job-status", "stale", {
@@ -55,11 +56,12 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
     await expect(alice.getByRole("article", { name: /^Proposal revision/ })).toHaveCount(0);
 
     await research.click();
+    await openPlan(bob);
     const proposal = bob.getByRole("article", { name: /^Proposal revision/ });
     await expect(proposal).toHaveAttribute("data-proposal-status", "proposed", {
       timeout: 240000, // research delay plus grounded web research
     });
-    await expect(proposal).toContainText("Within ₹45,000 per person (requirements version 3)");
+    await expect(proposal).toContainText("Within ₹50,000 per person (requirements version 3)");
     // Web results when configured, otherwise the labelled sample inventory.
     await expect(proposal.locator("[data-source-kind]")).toBeVisible();
     const revision = Number(
@@ -98,7 +100,10 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
     await revised
       .getByRole("button", { name: `Approve revision ${revision + 1}` })
       .click();
-    await expect(revised).toHaveAttribute("data-proposal-status", "approved");
+    // Whichever vote commits last approves it; the other page learns over SSE.
+    await expect(revised).toHaveAttribute("data-proposal-status", "approved", {
+      timeout: 15000,
+    });
 
     await expect(
       bob.getByRole("button", { name: "Prepare calendar preview" }),
@@ -113,16 +118,14 @@ test("Phase 5: spoken correction makes running research stale; revised proposal 
     });
 
     await bob.reload();
+    await openPlan(bob); // a reload opens the Room tab
     await expect(
       bob.getByRole("article", { name: `Proposal revision ${revision + 1}` }),
     ).toHaveAttribute("data-proposal-status", "approved", { timeout: 20000 });
     await expect(bob.getByRole("article", { name: "Action preview" })).toContainText(
       "event created",
     );
-    // The AI leaves by itself after 120 s without a request, which web research
-    // can exceed here; stop it only if it is still connected.
-    const stop = alice.getByRole("button", { name: "Stop AI", exact: true });
-    if (await stop.isEnabled()) await stop.click({ timeout: 5000 });
+    // Pip leaves by itself 60 s after the call empties.
   } finally {
     await Promise.all(browsers.map((browser) => browser.close()));
   }
