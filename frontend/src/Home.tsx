@@ -164,6 +164,8 @@ export default function Home({ onNext }: { onNext: () => void }) {
   const wide = useMedia("(min-width: 900px)");
   const still = useMedia("(prefers-reduced-motion: reduce)");
   const step = useChatter(still);
+  // The page renders after load, so the browser's own jump to #how / #uses finds nothing.
+  useEffect(() => { if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView(); }, []);
 
   return (
     <div className="home">
