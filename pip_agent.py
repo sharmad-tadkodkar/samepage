@@ -72,8 +72,13 @@ TOOLS = types.Tool(
                         "type": "integer",
                         "description": "1, 2 or 3 if they said which choice it is",
                     },
+                    "person": {
+                        "type": "string",
+                        "description": "Whose choice it is: the asker's name, or the other "
+                        "person's name if the asker speaks for someone else",
+                    },
                 },
-                "required": ["destination"],
+                "required": ["destination", "person"],
             },
         ),
         types.FunctionDeclaration(
@@ -93,8 +98,13 @@ TOOLS = types.Tool(
                         "type": "integer",
                         "description": "Upper end, only for a range",
                     },
+                    "decided": {
+                        "type": "boolean",
+                        "description": "false if the asker says they have not decided, "
+                        "are unsure, or are only thinking aloud",
+                    },
                 },
-                "required": ["budget_per_person_inr"],
+                "required": ["budget_per_person_inr", "decided"],
             },
         ),
         types.FunctionDeclaration(
@@ -157,15 +167,36 @@ async def outlast(awaitable) -> None:
 
 
 CHIME = (
-    "Nobody asked you directly. The group is talking. Add one short, useful point only if "
-    "it clearly helps: correct a wrong fact or a past date, answer a factual question "
-    "nobody answered, or note what was just decided. Otherwise reply exactly PASS."
+    "Nobody asked you directly. The group is talking. First compare any date in the last "
+    "few lines with today's date at the top of the context: if the group is picking a date "
+    "that has already passed, say so and offer the next upcoming weekend. Otherwise add one "
+    "short, useful point only if it clearly helps: correct a wrong fact, answer a factual "
+    "question nobody answered, or note what was just decided. Otherwise reply exactly PASS."
 )
 READ_ONLY = types.Tool(
     function_declarations=[
         d for d in TOOLS.function_declarations or [] if d.name == "look_up"
     ]
 )
+SELF = {"me", "myself", "i", "mine", "self"}
+
+
+def refuse(name: str, args: dict, asker: str) -> str:
+    """Code-side checks on what the model reports; the prompt alone missed these in
+    up to 4 of 10 eval runs (docs/DECISIONS.md, 2026-12-13)."""
+    if name == "record_preference":
+        person = str(args.get("person") or "").strip().lower()
+        mine = SELF | {asker.lower(), *asker.lower().split()[:1]}
+        if person and person not in mine:
+            return (
+                f"Only {args['person']} can record their own choice. Ask them to tell you "
+                "themselves."
+            )
+    if name == "propose_budget" and args.get("decided") is False:
+        return "They have not decided. Ask what amount they want; do not guess."
+    return ""
+
+
 FILLER = "Let me look that up."  # spoken while a web look-up runs
 SORRY = "Sorry, I can't answer that right now."
 
@@ -394,11 +425,14 @@ class Pip:
         reply = await orchestrator.run(
             self.runners[not uid],
             f"{context}\n\n{said}",
-            {"uid": uid, "answer_id": answer_id},
+            {"uid": uid, "answer_id": answer_id, "name": name},
         )
         return reply or SORRY
 
     def dispatch(self, name: str, args: dict, state: dict) -> dict:
+        refused = refuse(name, args, state.get("name", ""))
+        if refused:
+            return {"error": refused}
         return self.tool(name, args, state["uid"], state["answer_id"])
 
     def tool(self, name: str, args: dict, uid: str, answer_id: str) -> dict:

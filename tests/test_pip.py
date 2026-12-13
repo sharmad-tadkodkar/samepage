@@ -448,3 +448,13 @@ def test_hush_ends_speech_but_stopping_pip_still_cancels_the_answer():
         return answer.cancelled()
 
     assert asyncio.run(scenario())
+
+
+def test_pip_refuses_choices_for_others_and_undecided_budgets():
+    refuse = pip_agent.refuse
+    assert refuse("record_preference", {"person": "Meera"}, "Ravi Kumar")
+    for person in ("Ravi", "ravi kumar", "me", ""):
+        assert not refuse("record_preference", {"person": person}, "Ravi Kumar")
+    assert refuse("propose_budget", {"decided": False}, "Ravi")
+    assert not refuse("propose_budget", {"decided": True}, "Ravi")
+    assert not refuse("look_up", {}, "Ravi")

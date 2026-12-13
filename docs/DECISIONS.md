@@ -694,3 +694,22 @@ Feedback from the first full manual run of `VOICE_CHECK_2.md`.
   and Vertex does not train on prompts, which the terms require. Billing: Essentials
   $7 per 1,000 calls after 10,000 a month. **Not yet measured live:** no key in this
   environment; the four `"needs": "maps"` eval cases run once one is set.
+
+## 2026-12-13 — Pip's weak spots: checks in code, not only in the prompt
+
+- **Choices for someone else, undecided budgets.** Prompt rules alone let these
+  through in up to 4 of 10 runs. `record_preference` now requires `person` (whose
+  choice it is) and `propose_budget` requires `decided`; `pip_agent.refuse` turns
+  down a choice named for anyone but the asker (their name, first name, or "me") and
+  a budget marked not decided, and tells the model to ask instead. The model fills
+  these fields reliably because they are extraction, not judgement.
+- **Past dates while nobody asked.** The chime prompt now tells Pip to compare any
+  date in the last few lines with today's date first and to offer the next weekend.
+- **Measured, 2026-12-13** (`scripts/eval_pip.py`, live Vertex): `budget_undecided`,
+  `hinglish_undecided`, `pref_for_someone_else` and `past_date` 40/40 after (30/30
+  before for the three that existed; earlier runs failed up to 4 of 10);
+  `chime_past_date` 8/10 after, 6/10 before. Full suite, 3 runs: 81/90, p50 1561 ms,
+  p95 2659 ms, no valid write refused by the new checks (traced). Still open: the
+  past-date chime misses 2 in 10, and with the Hinglish reply rule Pip sometimes says
+  in Hindi that it will record a choice or start research without calling the tool
+  (`hinglish_pref_rank`, `research_ready`).
