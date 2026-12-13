@@ -739,3 +739,15 @@ Feedback from the first full manual run of `VOICE_CHECK_2.md`.
   20/20; the full suite x 3 runs 90/90, p50 1738 ms, p95 2878 ms (81/90, 1561 ms and
   2659 ms before). The extra time is the retry: the Hinglish write cases use 2.25
   model lanes per answer against 1.64 overall.
+
+## 2026-12-13 — Google Maps MCP live, with short tool declarations
+
+- Enabled `mapstools.googleapis.com` and created an API key restricted to it (worker
+  only, Secret Manager `samepage-maps-api-key`). Live eval: the four Maps cases 12/12.
+- Google's tool schemas are ~77,000 characters, which put ~34,000 prompt tokens on
+  every Pip request and doubled answer time. `orchestrator.SLIM` shows the model
+  short declarations and passes calls through to the MCP server unchanged: Maps
+  cases p50 4.1 s to 2.2 s, prompt 35,538 to 2,520 tokens per model call. Full suite
+  with Maps on: 99/102, p50 1848 ms; the three misses used the Maps forecast for
+  "usually like in January" and credited Google Maps for typical-climate figures,
+  so lookup_weather is now limited to now and the next ten days (weather cases 18/18).
