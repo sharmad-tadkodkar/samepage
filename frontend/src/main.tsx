@@ -15,6 +15,7 @@ import Planning, { type Plan, type PrivateView } from "./Planning";
 import Enquiries, { type Enquiry } from "./Enquiries";
 import CheckIn from "./CheckIn";
 import Home from "./Home";
+import Intro from "./Intro";
 import Voice, { type Peer } from "./Voice";
 import TopBar, { type View } from "./TopBar";
 import Pet, { type AiState } from "./Pet";
@@ -108,8 +109,10 @@ function App() {
   const wasJoined = useRef(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const [home, setHome] = useState(!roomId); // invite links skip the homepage
-  const leaveHome = useCallback(() => setHome(false), []);
   const still = useReducedMotion();
+  const [intro, setIntro] = useState(false);
+  const leaveHome = useCallback(() => { setHome(false); setIntro(!still); }, [still]);
+  const endIntro = useCallback(() => setIntro(false), []);
   const acceptRoom = (next: Room) =>
     setRoom((previous) =>
       previous?.id === next.id && previous.revision > next.revision
@@ -360,6 +363,8 @@ function App() {
       )}
       {!inRoom && home ? (
         <Home onNext={leaveHome} />
+      ) : !inRoom && intro ? (
+        <Intro onDone={endIntro} />
       ) : !inRoom ? (
         <main className="lobby">
           {scene}
