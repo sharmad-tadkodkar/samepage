@@ -6,6 +6,7 @@ from fastapi.staticfiles import StaticFiles
 import telemetry
 from agent_control import router as agent_router
 from checkin import router as checkin_router
+from intro_voice import router as intro_voice_router
 from room_api import router as room_router
 from transcript import router as notes_router
 
@@ -15,6 +16,7 @@ app.include_router(room_router)
 app.include_router(agent_router)
 app.include_router(notes_router)
 app.include_router(checkin_router)
+app.include_router(intro_voice_router)
 
 
 @app.get("/health")
