@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { initializeApp } from "firebase/app";
 import {
@@ -14,6 +14,7 @@ import DecisionBoard, { type Board } from "./DecisionBoard";
 import Planning, { type Plan, type PrivateView } from "./Planning";
 import Enquiries, { type Enquiry } from "./Enquiries";
 import CheckIn from "./CheckIn";
+import Home from "./Home";
 import Voice, { type Peer } from "./Voice";
 import TopBar, { type View } from "./TopBar";
 import Pet, { type AiState } from "./Pet";
@@ -106,6 +107,8 @@ function App() {
   const [seenJob, setSeenJob] = useState<string>();
   const wasJoined = useRef(false);
   const nameInput = useRef<HTMLInputElement>(null);
+  const [home, setHome] = useState(!roomId); // invite links skip the intro
+  const leaveHome = useCallback(() => setHome(false), []);
   const still = useReducedMotion();
   const acceptRoom = (next: Room) =>
     setRoom((previous) =>
@@ -355,7 +358,9 @@ function App() {
           </button>
         </p>
       )}
-      {!inRoom ? (
+      {!inRoom && home ? (
+        <Home onNext={leaveHome} />
+      ) : !inRoom ? (
         <main className="lobby">
           {scene}
           <div className="lobby-card">

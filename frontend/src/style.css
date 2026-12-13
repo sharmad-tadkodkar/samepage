@@ -323,3 +323,18 @@ details[open] > .fold { margin-bottom: 0; }
   .notes { grid-template-columns: 1fr; }
   .notes-side { position: static; }
 }
+
+/* Home: plan view of a round table */
+.home { position: relative; z-index: 2; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: clamp(20px, 4vw, 60px); padding: 6vh clamp(20px, 6vw, 80px); cursor: pointer; }
+.table-plan { width: 100%; max-width: 560px; justify-self: center; overflow: visible; }
+.table-top { fill: var(--sun); }
+.table-rim { fill: none; stroke: var(--amber); stroke-width: 4; }
+.scribble { fill: var(--sun-ink); font-size: 13px; font-style: italic; font-weight: 500; }
+.scribble-line { fill: none; stroke: var(--coral); stroke-width: 2; stroke-linecap: round; }
+.seat ellipse { fill: var(--night-3); }
+.seat .head { fill: var(--lilac); }
+.seat-1 .head { fill: var(--teal); }
+.seat-2 .head { fill: var(--coral); }
+.seat-3 .head { fill: var(--amber); }
+.home-copy .btn-big { margin-top: 28px; }
+@media (max-width: 760px) { .home { grid-template-columns: 1fr; text-align: center; } }
