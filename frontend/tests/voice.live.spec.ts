@@ -48,6 +48,7 @@ async function metrics(page: Page, participant?: string) {
 }
 async function joinRoom(page: Page, name: string, invite?: string) {
   await page.goto(invite || "/");
+  if (!invite) await page.getByRole("button", { name: /Start a room/ }).click();
   await page.getByLabel("Your display name").fill(name);
   const button = page.getByRole("button", {
     name: invite ? "Join room" : "Create room",
