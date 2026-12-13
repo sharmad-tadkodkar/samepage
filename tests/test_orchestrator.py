@@ -211,3 +211,23 @@ def test_maps_tools_stay_off_without_a_key(monkeypatch):
     monkeypatch.setenv("MAPS_API_KEY", "test-key")
     toolset = orchestrator.maps_toolset()
     assert toolset.tool_filter == list(orchestrator.MAPS_TOOLS)
+
+
+def test_a_forced_retry_must_call_a_tool_on_its_first_turn_only():
+    llm = Scripted(
+        replies=[calls(("record_preference", {"destination": "Udaipur"})), text("Ok.")],
+        requests=[],
+    )
+    runner = orchestrator.runner(
+        "pip",
+        "rules",
+        pip_agent.TOOLS.function_declarations,
+        lambda *a: {"status": "personal"},
+        llm=llm,
+    )
+    state = {"uid": "u1", "answer_id": "a", "force": ["record_preference"]}
+    assert asyncio.run(orchestrator.run(runner, "c", state)) == "Ok."
+    first, second = (r.config.tool_config for r in llm.requests)
+    assert first.function_calling_config.mode == "ANY"
+    assert first.function_calling_config.allowed_function_names == ["record_preference"]
+    assert second is None  # after the call it may answer in words

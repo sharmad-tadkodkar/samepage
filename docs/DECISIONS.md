@@ -713,3 +713,29 @@ Feedback from the first full manual run of `VOICE_CHECK_2.md`.
   past-date chime misses 2 in 10, and with the Hinglish reply rule Pip sometimes says
   in Hindi that it will record a choice or start research without calling the tool
   (`hinglish_pref_rank`, `research_ready`).
+
+## 2026-12-13 — Past dates found in code; replies that claim what they did not do
+
+- **Past dates.** `integrations.past_dates` finds calendar dates in speech ("5th
+  December", "Dec 5, 2026") that have passed; a date with no year counts only within
+  90 days (older ones mean next year). `memory.build_context` notes it on the line,
+  `turns` turns the decider's "none" into a chime when a new line has one, and a chime
+  whose three newest lines carry the note is told to say the date has passed instead
+  of being asked whether to speak. The prompt alone missed 2 to 8 in 10 chimes.
+- **Unbacked replies.** Flash-Lite sometimes said it had noted a choice, started
+  research or looked something up without calling the tool, most often in Hinglish
+  ("Udaipur note kar liya hai"), up to 4 in 10 runs. `pip_agent.unbacked` spots a
+  reply with no words, a first-person "done" claim (English or Hinglish) with no write
+  call, or "web estimate" with no `look_up`, and runs the answer once more with the
+  reply quoted back. On that retry the first model turn must call a tool
+  (`tool_config` ANY, the write tools or `look_up`; `orchestrator.runner`); the usual
+  gates and `refuse` still apply. Quoting alone fixed about half; requiring the call
+  fixed the rest.
+- **Reply language.** "Reply in the asker's language" made Pip answer English
+  questions in Hinglish. Now: English, unless the asker's own words are Hindi or
+  Hinglish. The eval fails a Hinglish reply to an English question.
+- **Measured, 2026-12-13** (`scripts/eval_pip.py`, live Vertex): the 10 weak cases
+  x 10 runs 98/100 (was 62/80 before these changes), the two Hinglish write cases
+  20/20; the full suite x 3 runs 90/90, p50 1738 ms, p95 2878 ms (81/90, 1561 ms and
+  2659 ms before). The extra time is the retry: the Hinglish write cases use 2.25
+  model lanes per answer against 1.64 overall.

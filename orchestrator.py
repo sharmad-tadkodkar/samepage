@@ -163,6 +163,15 @@ def runner(
         # 2026-12-13: with it, "fifty or sixty, I haven't decided" recorded a budget
         # in 6 of 10 answers instead of asking (0 of 10 without it).
         llm_request.config.system_instruction = instruction
+        force = callback_context.state.get("force")
+        if force and not any(
+            p.function_response for c in llm_request.contents for p in c.parts or ()
+        ):  # first turn of a forced retry: it must call one of these
+            llm_request.config.tool_config = types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(
+                    mode="ANY", allowed_function_names=force
+                )
+            )
 
     agent = LlmAgent(
         name=name,

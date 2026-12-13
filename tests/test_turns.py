@@ -136,3 +136,18 @@ def test_a_chime_gets_no_write_tools_and_pass_stays_silent(monkeypatch):
         assert not pip.store.called and not pip.say.called
 
     asyncio.run(run())
+
+
+def test_a_past_date_makes_pip_chime_even_if_the_decider_misses_it(monkeypatch):
+    async def run():
+        t, pip, _, _, recent = setup(monkeypatch, [Decision(), Decision()])
+        recent.append(line("alice", "let's lock the weekend of 5th December 2025"))
+        t.line(recent[0])
+        await asyncio.sleep(0.05)
+        assert pip.chime.call_count == 1
+        recent.append(line("bob", "or the 5th of December 2099 works too"))
+        t.line(recent[1])
+        await asyncio.sleep(0.05)
+        assert pip.chime.call_count == 1  # a future date: the decider's "none" stands
+
+    asyncio.run(run())

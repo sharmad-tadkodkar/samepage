@@ -76,6 +76,10 @@ def build_context(
         speaker = "Pip" if line["kind"] == "pip" else line["name"]
         label = f"L{n + 1}"
         text = f"[{label} {clock(line['at'])}] {speaker}: {line['text']}"
+        passed = integrations.past_dates(line["text"], now)
+        if passed:  # in code: the models missed past dates in 2 to 4 of 10 runs
+            text += " (Note: " + ", ".join(f"{d:%A} {d.day} {d:%B %Y}" for d in passed)
+            text += " has already passed.)"
         if size + len(text) > BUDGET["recent"]:
             break
         kept.append(text)

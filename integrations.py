@@ -6,6 +6,7 @@ import base64
 import html
 import json
 import os
+import re
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import date, datetime, timedelta
@@ -57,6 +58,54 @@ def today(now: float | None = None) -> str:
         f"Today is {day:%A} {day.day} {day:%B %Y}, {day:%H:%M} ({day.tzinfo}). "
         f"Upcoming weekends: {'; '.join(weekends)}."
     )
+
+
+MONTHS = [
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "may",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "oct",
+    "nov",
+    "dec",
+]
+MONTH = rf"({'|'.join(MONTHS)})[a-z]*\.?"
+DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
+SAID_DATES = (
+    re.compile(rf"\b{DAY}(?:\s+of)?\s+{MONTH}(?:,?\s+(\d{{4}}))?\b", re.I),
+    re.compile(rf"\b{MONTH}\s+{DAY}\b(?:,?\s+(\d{{4}}))?", re.I),
+)
+
+
+def past_dates(text: str, now: float | None = None) -> list[date]:
+    """Calendar dates said in text ("5th December", "Dec 5, 2026") that have passed.
+    A date without a year counts as passed only within 90 days; older ones are taken
+    to mean next year. The models missed past dates in 2 to 4 of 10 eval runs."""
+    today_ = local(time.time() if now is None else now).date()
+    found = []
+    for n, pattern in enumerate(SAID_DATES):
+        for m in pattern.finditer(text):
+            day, month, year = (m[1], m[2], m[3]) if n == 0 else (m[2], m[1], m[3])
+            try:
+                said = date(
+                    int(year or today_.year),
+                    MONTHS.index(month[:3].lower()) + 1,
+                    int(day),
+                )
+            except ValueError:  # 31 Feb, or not a date at all
+                continue
+            if (
+                said < today_
+                and (year or (today_ - said).days <= 90)
+                and said not in found
+            ):
+                found.append(said)
+    return found
 
 
 def travel_links(origin: str, destination: str, day: date | None = None) -> list[dict]:

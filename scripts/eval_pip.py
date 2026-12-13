@@ -142,7 +142,16 @@ def score(case: dict, calls, spoken: str) -> list[str]:
         failed.append("PASS expected" if case["pass"] else "stayed silent")
     if case.get("says") and not any(w in spoken.casefold() for w in case["says"]):
         failed.append(f"never says any of {case['says']}")
+    if len(hindi(spoken)) >= 2 and not hindi(case["question"]) and case["question"]:
+        failed.append("Hinglish reply to English")
     return failed
+
+
+HINDI = {"hai", "kar", "hoon", "maine", "aapki", "nahi", "ko", "meri", "mera", "mein"}
+
+
+def hindi(text: str) -> set[str]:
+    return HINDI & set(re.findall(r"[a-z]+", text.casefold()))
 
 
 def form(spoken: str) -> bool:
