@@ -351,16 +351,35 @@ Manual separate-device checks: [VOICE_CHECK_2.md](VOICE_CHECK_2.md) (current) an
 - `pip_agent.py`, `wake.py`, `turns.py`, `memory.py`, `suggestions.py`: Pip's answers
   and tools, wake phrase, when Pip speaks unprompted, meeting context and summaries,
   and “Pip heard you” board offers.
+- `orchestrator.py`: the Google ADK layer. Pip's orchestrator agent (hedged Gemini,
+  the tools from `pip_agent.TOOLS`, optional Google Maps MCP tools), and the
+  background research workflow (grounded searcher, then structured extractor).
 - `enquiry.py`, `gateway.py`: vendor enquiry drafts and sending; the list of every
   model tool and human action with its approval gate.
 - `private.py`, `checkin.py`: private check-ins (logic and API).
 - `transcript.py`, `usage.py`: notes storage, deletion and endpoints; cost metering.
 - `config.py`, `scripts/`: provider configuration and diagnostic CLIs.
+- `evals/pip_cases.json`, `scripts/eval_pip.py`, `scripts/eval_research.py`: live
+  quality and latency evals for Pip's answers and for research (see below).
 - `frontend/`: React/TypeScript/Vite app and Playwright tests.
 - `test_notebooks/`: hand-run feature notebooks and their in-memory room helper.
 
 Python dependencies are pinned in `requirements*.txt` (inputs in `requirements*.in`;
 refresh with `uv pip compile`). Frontend versions are exact, with `package-lock.json`.
+
+## Evals (live, cost a few cents)
+
+```sh
+python -m scripts.eval_pip --repeat 3        # tool choice, answer form, think time
+python -m scripts.eval_research --repeat 3   # options, budget fit, coverage, sources
+```
+
+`eval_pip` runs each case in `evals/pip_cases.json` against Pip's orchestrator with
+the room tools stubbed (nothing is written; `look_up` returns a canned answer), and
+reports pass rate, answer form, p50/p95 think time, model lanes per answer and prompt
+size. Cases marked `"needs": "maps"` call the real Maps MCP server and run only when
+`MAPS_API_KEY` is set. `eval_research` runs fixed budgets and places through the
+research workflow. Both print a summary table; record results in `docs/DECISIONS.md`.
 
 ## Provider diagnostics
 

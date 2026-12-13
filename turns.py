@@ -128,6 +128,10 @@ class Turns:
         except Exception:  # noqa: BLE001 - timeout or model error: stay quiet
             return
         self.counts["decisions"] += 1
+        if decision.act == "none" and any(
+            integrations.past_dates(x["text"]) for x in lines
+        ):
+            decision = Decision(act="chime")  # the model missed past dates in eval runs
         shown = recent[-SHOWN:]
         if decision.act == "answer":
             n = (decision.line or len(shown)) - 1

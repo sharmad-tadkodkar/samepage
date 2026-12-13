@@ -8,3 +8,4 @@ google-auth[requests]==2.63.3
 firebase-admin==7.8.0
 livekit-agents==1.9.1
 livekit-plugins-google==1.9.1
+google-adk[mcp]==2.16.1

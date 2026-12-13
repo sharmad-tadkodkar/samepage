@@ -349,6 +349,19 @@ function App() {
       .catch(() => setError("Could not leave room."))
       .finally(() => setLeavingRoom(false));
   }
+  // Out of the room without leaving it: voice ends as the room unmounts.
+  function goHome(landing = false) {
+    setHome(landing);
+    wasJoined.current = false;
+    setVoiceJoined(false);
+    setPeers([]);
+    setRoom(null);
+    setRoomId("");
+    setInvite("");
+    setLeft(false);
+    setView("room");
+    history.replaceState(null, "", location.pathname);
+  }
   const inRoom = room && !left;
   return (
     <div className="app" data-view={inRoom ? view : "lobby"}>
@@ -425,6 +438,11 @@ function App() {
               <button className="btn-teal btn-big" disabled={!user || busy}>
                 {roomId ? "Join room" : "Create room"}
               </button>
+              {roomId && (
+                <button type="button" className="btn-link" onClick={() => goHome()}>
+                  Create a new room instead
+                </button>
+              )}
             </form>
           </div>
         </main>
@@ -450,6 +468,7 @@ function App() {
             badge={badge}
             leaving={leavingRoom}
             onLeave={leaveRoom}
+            onHome={() => goHome(true)}
             pet={
               <Pet
                 uid={user?.uid ?? ""}

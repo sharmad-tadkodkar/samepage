@@ -35,6 +35,7 @@ there the group moves to a researched, unanimously approved plan.
 | Identity and data | **Firebase** anonymous authentication, **Firestore** (transactional room state) |
 | Voice | LiveKit (real-time audio), **Chirp 3 Speech-to-Text**, **Cloud Text-to-Speech** |
 | Intelligence | **Gemini on Vertex AI**: Pip's answers and tool use, turn-taking decisions, research grounded in **Google Search** and **Google Maps** |
+| Agents | **Google ADK**: Pip's orchestrator agent and the background research workflow; optional **Google Maps MCP** tools (routes, weather, places) |
 | Safety | **Model Armor** screening of board text, research results and outgoing payloads |
 | Actions | **Google Calendar** (one dedicated calendar), **Gmail** (vendor enquiries) |
 

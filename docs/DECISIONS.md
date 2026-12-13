@@ -640,3 +640,127 @@ Feedback from the first full manual run of `VOICE_CHECK_2.md`.
   because any edit clears every vote and re-freezes voters, and only the host sends.
 - **Notes layout.** Each Notes section folds (state kept per browser); the side column
   no longer sticks, which cut off its top cards on short windows.
+
+## 2026-12-13 — Pip on Google ADK, with evals as the gate
+
+- **What moved.** Pip's answer loop and the grounded research job now run on Google
+  ADK 2.16.1 (`orchestrator.py`). Pip's orchestrator (`LlmAgent`) converses and
+  captures information with the same five tools, reused from the existing
+  `FunctionDeclaration`s and dispatched by the same `Pip.tool`, so every gate is
+  unchanged (`room_api.mutate`, approvals, Model Armor at the edges). Research is an
+  ADK `Workflow`: a searcher grounded in Google Search, then an extractor with the
+  `list[Candidate]` schema, returning the same dict to `planning`.
+- **Not a sub-agent tree.** LLM transfer to a sub-agent costs a model round trip
+  per hop, too slow for voice. Slow work stays behind tools as background jobs
+  (research, enquiry drafting), which also keeps planning's version check on late
+  results. `turns.decide`, suggestions, summaries and enquiry drafting stay plain
+  single calls: ADK would add nothing to one structured call with no tools. The
+  private check-in loop also stays as it was (multi-turn history, sync handlers).
+- **What ADK needed to match.** (1) Hedging: ADK does not race requests, so
+  `HedgedGemini` races lanes at 2.5 s and 5 s like `integrations.hedged`, on copies
+  of the request, metering each lane and cancelling losers. (2) The prompt: ADK
+  appends 'You are an agent. Your internal name is "pip".' With it, "maybe fifty
+  or sixty, I haven't decided" recorded a budget in 6 of 10 answers against 0 of 10
+  for the old loop, so a `before_model_callback` sends the instruction as written;
+  the first request is now the same as before (1029 vs 1030 prompt tokens).
+  (3) ADK runs one reply's tool calls concurrently; a FIFO lock keeps writes in the
+  model's order, look-ups stay parallel. (4) Span content capture defaults on, so
+  `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false`, and the `google_adk` logger is held
+  at WARNING (its DEBUG logs carry prompts). Gain: a hushed or superseded answer is
+  now cancelled instead of running on in a thread.
+- **Measured, 2026-12-13, live Vertex, local machine** (`scripts/eval_pip.py`,
+  26 cases x 5 runs per engine, interleaved; room tools stubbed):
+  old loop 121/130 passed, p50 1488 ms, p95 2146 ms; ADK 117/130, p50 1578 ms,
+  p95 2252 ms; 1.58 model lanes per answer for both. ADK framework time is 1-2 ms
+  per answer and the async client 10-30 ms; the rest is endpoint noise. The pass
+  gap is sampling noise: an earlier run had ADK ahead (126 vs 118), and the cases
+  that move (`board_summary`, `chime_past_date`, `pref_for_someone_else`) fail on
+  the first, identical request. Research (`scripts/eval_research.py`, 4 cases x 3):
+  12/12 for both, 6 options, full coverage of the requested places, 4.5 vs 4.4
+  sources, p50 15.4 s old vs 17.0 s ADK and p95 29.6 vs 28.4 s (runs ranged 9-47 s).
+- **Weak spots found by the eval (both engines).** "Not decided" budgets are
+  sometimes recorded anyway (up to 4 of 10), a request to record a choice for
+  someone else is sometimes written as the asker's own, and an unasked past date is
+  sometimes let pass. These predate ADK; the eval now measures any prompt fix.
+- **Google Maps MCP tools.** With `MAPS_API_KEY` set, Pip also gets
+  `compute_routes`, `lookup_weather` and `search_places` from Google's Maps server
+  (Maps Experience agent tools, `https://mapstools.googleapis.com/mcp`, Streamable
+  HTTP, `X-Goog-Api-Key`). `search_along_route` is left out (always billed as Pro).
+  The tool list is cached for an hour (ADK otherwise re-lists tools on every model
+  call) and the session is opened when Pip joins. They are read-only
+  (`gateway.POLICY`), so unasked points get them too. Maps attribution
+  (`{title, url}`) is added to the answer card, labelled "Google Maps" as Notes
+  already does; the terms allow keeping grounded output in a user's chat history,
+  and Vertex does not train on prompts, which the terms require. Billing: Essentials
+  $7 per 1,000 calls after 10,000 a month. **Not yet measured live:** no key in this
+  environment; the four `"needs": "maps"` eval cases run once one is set.
+
+## 2026-12-13 — Pip's weak spots: checks in code, not only in the prompt
+
+- **Choices for someone else, undecided budgets.** Prompt rules alone let these
+  through in up to 4 of 10 runs. `record_preference` now requires `person` (whose
+  choice it is) and `propose_budget` requires `decided`; `pip_agent.refuse` turns
+  down a choice named for anyone but the asker (their name, first name, or "me") and
+  a budget marked not decided, and tells the model to ask instead. The model fills
+  these fields reliably because they are extraction, not judgement.
+- **Past dates while nobody asked.** The chime prompt now tells Pip to compare any
+  date in the last few lines with today's date first and to offer the next weekend.
+- **Measured, 2026-12-13** (`scripts/eval_pip.py`, live Vertex): `budget_undecided`,
+  `hinglish_undecided`, `pref_for_someone_else` and `past_date` 40/40 after (30/30
+  before for the three that existed; earlier runs failed up to 4 of 10);
+  `chime_past_date` 8/10 after, 6/10 before. Full suite, 3 runs: 81/90, p50 1561 ms,
+  p95 2659 ms, no valid write refused by the new checks (traced). Still open: the
+  past-date chime misses 2 in 10, and with the Hinglish reply rule Pip sometimes says
+  in Hindi that it will record a choice or start research without calling the tool
+  (`hinglish_pref_rank`, `research_ready`).
+
+## 2026-12-13 — Past dates found in code; replies that claim what they did not do
+
+- **Past dates.** `integrations.past_dates` finds calendar dates in speech ("5th
+  December", "Dec 5, 2026") that have passed; a date with no year counts only within
+  90 days (older ones mean next year). `memory.build_context` notes it on the line,
+  `turns` turns the decider's "none" into a chime when a new line has one, and a chime
+  whose three newest lines carry the note is told to say the date has passed instead
+  of being asked whether to speak. The prompt alone missed 2 to 8 in 10 chimes.
+- **Unbacked replies.** Flash-Lite sometimes said it had noted a choice, started
+  research or looked something up without calling the tool, most often in Hinglish
+  ("Udaipur note kar liya hai"), up to 4 in 10 runs. `pip_agent.unbacked` spots a
+  reply with no words, a first-person "done" claim (English or Hinglish) with no write
+  call, or "web estimate" with no `look_up`, and runs the answer once more with the
+  reply quoted back. On that retry the first model turn must call a tool
+  (`tool_config` ANY, the write tools or `look_up`; `orchestrator.runner`); the usual
+  gates and `refuse` still apply. Quoting alone fixed about half; requiring the call
+  fixed the rest.
+- **Reply language.** "Reply in the asker's language" made Pip answer English
+  questions in Hinglish. Now: English, unless the asker's own words are Hindi or
+  Hinglish. The eval fails a Hinglish reply to an English question.
+- **Measured, 2026-12-13** (`scripts/eval_pip.py`, live Vertex): the 10 weak cases
+  x 10 runs 98/100 (was 62/80 before these changes), the two Hinglish write cases
+  20/20; the full suite x 3 runs 90/90, p50 1738 ms, p95 2878 ms (81/90, 1561 ms and
+  2659 ms before). The extra time is the retry: the Hinglish write cases use 2.25
+  model lanes per answer against 1.64 overall.
+
+## 2026-12-13 — Google Maps MCP live, with short tool declarations
+
+- Enabled `mapstools.googleapis.com` and created an API key restricted to it (worker
+  only, Secret Manager `samepage-maps-api-key`). Live eval: the four Maps cases 12/12.
+- Google's tool schemas are ~77,000 characters, which put ~34,000 prompt tokens on
+  every Pip request and doubled answer time. `orchestrator.SLIM` shows the model
+  short declarations and passes calls through to the MCP server unchanged: Maps
+  cases p50 4.1 s to 2.2 s, prompt 35,538 to 2,520 tokens per model call. Full suite
+  with Maps on: 99/102, p50 1848 ms; the three misses used the Maps forecast for
+  "usually like in January" and credited Google Maps for typical-climate figures,
+  so lookup_weather is now limited to now and the next ten days (weather cases 18/18).
+
+## 2026-12-13 — Gmail sending live, OAuth app still in Testing
+
+- Vendor enquiries send from sharmadhonor6@gmail.com (Gmail API enabled; Desktop
+  OAuth client; token minted with `scripts/gmail_token.py`; secrets in Secret
+  Manager for the API only).
+- The OAuth app is in **Testing** with that mailbox as a test user, because publishing
+  was blocked on branding during the submission crunch. **The refresh token expires
+  7 days after it was minted (2026-12-20).** Before then: publish the app (Audience,
+  Publish app; leave logo and links empty), re-run `python -m scripts.gmail_token`,
+  then `scripts/deploy.sh setup` won't replace an existing secret version, so add one
+  with `gcloud secrets versions add samepage-gmail-refresh-token --data-file=-`
+  and redeploy.

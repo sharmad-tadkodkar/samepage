@@ -1,4 +1,6 @@
+import asyncio
 import time
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -448,3 +450,85 @@ def test_hush_ends_speech_but_stopping_pip_still_cancels_the_answer():
         return answer.cancelled()
 
     assert asyncio.run(scenario())
+
+
+def test_pip_refuses_choices_for_others_and_undecided_budgets():
+    refuse = pip_agent.refuse
+    assert refuse("record_preference", {"person": "Meera"}, "Ravi Kumar")
+    for person in ("Ravi", "ravi kumar", "me", ""):
+        assert not refuse("record_preference", {"person": person}, "Ravi Kumar")
+    assert refuse("propose_budget", {"decided": False}, "Ravi")
+    assert not refuse("propose_budget", {"decided": True}, "Ravi")
+    assert not refuse("look_up", {}, "Ravi")
+
+
+def test_past_dates_are_found_in_speech_and_listed_in_context():
+    sunday = 1797148800  # Sun 13 Dec 2026, 13:30 IST
+    found = integrations.past_dates
+    assert found("lock the weekend of 5th December", sunday) == [date(2026, 12, 5)]
+    assert found("Nov 30th or Dec 5, 2025", sunday) == [
+        date(2026, 11, 30),
+        date(2025, 12, 5),
+    ]
+    for future in ("20th December", "10 January", "I may 2 go", "31 Feb"):
+        assert found(future, sunday) == []  # Jan 10 and May 2 mean the next one
+    said = [
+        {
+            "id": "l1",
+            "name": "Asha",
+            "kind": "line",
+            "at": sunday - 5,
+            "text": "Okay, let's lock the weekend of 5th December then.",
+        }
+    ]
+    text, _ = memory.build_context(room(), said, set(), sunday)
+    assert "then. (Note: Saturday 5 December 2026 has already passed.)" in text
+
+
+def test_a_reply_that_claims_a_write_without_a_tool_call_runs_once_more(monkeypatch):
+    pip = object.__new__(pip_agent.Pip)
+    pip.used, pip.runners = {}, {False: "answers", True: "chimes"}
+    pip.tool = lambda *a: {"status": "personal"}
+    prompts = []
+
+    async def run(runner, text, state):
+        prompts.append(text)
+        if len(prompts) == 2:  # the second try calls the tool
+            pip.dispatch("record_preference", {"person": "Ravi"}, state)
+        return ["Udaipur note kar liya hai.", "Udaipur is your third choice.", "Hot."][
+            len(prompts) - 1
+        ]
+
+    monkeypatch.setattr(pip_agent.orchestrator, "run", run)
+    said = asyncio.run(pip.think("u1", "Ravi", "Udaipur teesri choice", "ctx", "a1"))
+    assert said == "Udaipur is your third choice." and len(prompts) == 2
+    assert "called no tool" in prompts[1] and not pip.used
+    asyncio.run(pip.think("u1", "Ravi", "how hot is Goa", "ctx", "a2"))
+    assert len(prompts) == 3  # no claim: one run
+
+
+def test_a_chime_about_a_past_date_is_told_what_to_say(monkeypatch):
+    pip = object.__new__(pip_agent.Pip)
+    pip.used, pip.runners = {}, {False: "answers", True: "chimes"}
+    prompts = []
+
+    async def run(runner, text, state):
+        prompts.append(text)
+        return "That weekend has passed."
+
+    monkeypatch.setattr(pip_agent.orchestrator, "run", run)
+    note = "[L1 10:00] Asha: lock 5th December (Note: Saturday 5 December 2026 has already passed.)"
+    asyncio.run(pip.think("", "", "", f"ctx\n{note}", "a1"))
+    asyncio.run(pip.think("", "", "", f"ctx\n{note.replace('L1', 'L4')}", "a2"))
+    assert prompts[0].endswith(pip_agent.PAST_CHIME.format("Saturday 5 December 2026"))
+    assert prompts[1].endswith(pip_agent.CHIME)  # an older line: the model decides
+
+
+def test_unbacked_replies_get_one_more_run():
+    unbacked = pip_agent.unbacked
+    assert unbacked("[L1]", set())[0] == pip_agent.WORDLESS
+    assert unbacked("Maine note kar liya hai.", {"look_up"})[1] == pip_agent.WRITES
+    assert unbacked("Maine note kar liya hai.", {"record_preference"}) is None
+    assert unbacked("About 30 C. This is a web estimate.", set())[1] == ["look_up"]
+    assert unbacked("About 30 C. This is a web estimate.", {"look_up"}) is None
+    assert unbacked("Goa is lovely in January. [L2]", set()) is None

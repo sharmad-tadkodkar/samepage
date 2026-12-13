@@ -34,6 +34,10 @@ GMAIL_KEYS="GMAIL_CLIENT_SECRET GMAIL_REFRESH_TOKEN"
 API_SECRETS=$SECRETS
 [ -z "$(env_value GMAIL_REFRESH_TOKEN)" ] ||
   API_SECRETS=$SECRETS,GMAIL_CLIENT_SECRET=samepage-gmail-client-secret:latest,GMAIL_REFRESH_TOKEN=samepage-gmail-refresh-token:latest
+# Google Maps MCP tools for Pip (worker only), used when MAPS_API_KEY is set in .env.
+WORKER_SECRETS=$SECRETS
+[ -z "$(env_value MAPS_API_KEY)" ] ||
+  WORKER_SECRETS=$SECRETS,MAPS_API_KEY=samepage-maps-api-key:latest
 # Non-secret settings passed to both processes.
 ENV_KEYS="LIVEKIT_URL GEMINI_PROVIDER GEMINI_LIVE_MODEL GOOGLE_CLOUD_PROJECT
 GOOGLE_CLOUD_LOCATION GEMINI_RESEARCH_MODEL GEMINI_RESEARCH_LOCATION
@@ -75,12 +79,17 @@ setup() {
   # Only the API creates calendar events, by impersonating the calendar account.
   g iam service-accounts add-iam-policy-binding "$CALENDAR_SA" \
     --member="serviceAccount:$API_SA" --role=roles/iam.serviceAccountTokenCreator --format=none
-  for key in LIVEKIT_API_KEY LIVEKIT_API_SECRET $GMAIL_KEYS; do
+  [ -z "$(env_value MAPS_API_KEY)" ] || g services enable mapstools.googleapis.com
+  for key in LIVEKIT_API_KEY LIVEKIT_API_SECRET $GMAIL_KEYS MAPS_API_KEY; do
     sas="$API_SA $WORKER_SA"
     case " $GMAIL_KEYS " in *" $key "*) # optional, and only the API sends mail
       [ -n "$(env_value "$key")" ] || continue
       sas=$API_SA ;;
     esac
+    if [ "$key" = MAPS_API_KEY ]; then # optional, and only Pip (the worker) uses it
+      [ -n "$(env_value "$key")" ] || continue
+      sas=$WORKER_SA
+    fi
     secret=samepage-$(echo "$key" | tr 'A-Z_' 'a-z-')
     g secrets describe "$secret" >/dev/null 2>&1 ||
       g secrets create "$secret" --replication-policy=automatic
@@ -130,7 +139,7 @@ deploy() {
     --no-cpu-throttling --cpu-boost --cpu=1 --memory=1Gi \
     --min-instances="${MIN_INSTANCES:-0}" --max-instances=1 --timeout=300
   g run worker-pools deploy "$POOL" --image="$IMAGE:latest" --region="$REGION" \
-    --service-account="$WORKER_SA" --env-vars-file="$envfile" --set-secrets="$SECRETS" \
+    --service-account="$WORKER_SA" --env-vars-file="$envfile" --set-secrets="$WORKER_SECRETS" \
     --command=python --args=voice_agent.py,start --cpu=2 --memory=4Gi \
     --instances="${WORKER_INSTANCES:-1}"
   firebase_domain

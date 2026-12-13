@@ -304,7 +304,7 @@ def test_web_research_is_screened_attributed_and_cannot_authorize(
         "model": "gemini-test-flash",
     }
     monkeypatch.setattr(integrations, "research_enabled", lambda: True)
-    monkeypatch.setattr(integrations, "web_research", lambda budget, places: found)
+    monkeypatch.setattr(planning.orchestrator, "research", lambda budget, places: found)
     confirm_budget(45000)
 
     snapshot = run(research())
@@ -333,7 +333,7 @@ def test_web_research_is_screened_attributed_and_cannot_authorize(
     def outage(budget, places):
         raise RuntimeError("model unavailable")
 
-    monkeypatch.setattr(integrations, "web_research", outage)
+    monkeypatch.setattr(planning.orchestrator, "research", outage)
     snapshot = run(research())
     assert snapshot["proposal"]["source"]["kind"] == "sample"
     assert "unavailable" in snapshot["proposal"]["source"]["note"]

@@ -29,6 +29,7 @@ export default function TopBar({
   badge,
   leaving,
   onLeave,
+  onHome,
   pet,
 }: {
   title: string;
@@ -46,6 +47,7 @@ export default function TopBar({
   badge: number | "new";
   leaving: boolean;
   onLeave: () => void;
+  onHome: () => void;
   pet: ReactNode;
 }) {
   const [open, setOpen] = useState<"invite" | "people" | "pip" | null>(
@@ -220,6 +222,14 @@ export default function TopBar({
             )}
           </div>
         )}
+        <button
+          className="btn-ghost btn-icon"
+          aria-label="Home: start or join another room"
+          title="Home (you stay a member of this room)"
+          onClick={onHome}
+        >
+          <Icon name="home" />
+        </button>
         <button
           className="btn-ghost btn-icon"
           aria-label="Leave room"
