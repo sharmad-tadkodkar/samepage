@@ -751,3 +751,16 @@ Feedback from the first full manual run of `VOICE_CHECK_2.md`.
   with Maps on: 99/102, p50 1848 ms; the three misses used the Maps forecast for
   "usually like in January" and credited Google Maps for typical-climate figures,
   so lookup_weather is now limited to now and the next ten days (weather cases 18/18).
+
+## 2026-12-13 — Gmail sending live, OAuth app still in Testing
+
+- Vendor enquiries send from sharmadhonor6@gmail.com (Gmail API enabled; Desktop
+  OAuth client; token minted with `scripts/gmail_token.py`; secrets in Secret
+  Manager for the API only).
+- The OAuth app is in **Testing** with that mailbox as a test user, because publishing
+  was blocked on branding during the submission crunch. **The refresh token expires
+  7 days after it was minted (2026-12-20).** Before then: publish the app (Audience,
+  Publish app; leave logo and links empty), re-run `python -m scripts.gmail_token`,
+  then `scripts/deploy.sh setup` won't replace an existing secret version, so add one
+  with `gcloud secrets versions add samepage-gmail-refresh-token --data-file=-`
+  and redeploy.

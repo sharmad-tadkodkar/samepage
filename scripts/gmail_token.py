@@ -100,8 +100,18 @@ def main() -> None:
         "https://gmail.googleapis.com/gmail/v1/users/me/profile",
         headers={"Authorization": f"Bearer {token['access_token']}"},
     )
-    with urllib.request.urlopen(request, timeout=20) as r:
-        mailbox = json.load(r)["emailAddress"]
+    missing = set(SCOPES.split()) - set(token.get("scope", "").split())
+    if missing:
+        raise SystemExit(
+            f"Not allowed on the consent page: {', '.join(missing)}. Run again and tick both."
+        )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as r:
+            mailbox = json.load(r)["emailAddress"]
+    except urllib.error.HTTPError as e:  # Google's reason, e.g. API not enabled
+        raise SystemExit(
+            f"Gmail refused ({e.code}): {e.read().decode()[:500]}"
+        ) from None
     if mailbox.casefold() != sender.casefold():
         raise SystemExit(f"Signed in as {mailbox}, not {sender}; nothing saved.")
     if "refresh_token" not in token:
