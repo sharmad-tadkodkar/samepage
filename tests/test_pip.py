@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+import integrations
 import memory
 import pip_agent
 import room_api as rooms
@@ -237,6 +238,53 @@ def test_pip_tools_write_as_the_asker_only_while_answering(monkeypatch):
     )
 
 
+def test_today_gives_the_date_and_weekends_across_the_new_year(monkeypatch):
+    monkeypatch.setenv("PIP_TIMEZONE", "Asia/Kolkata")
+    sunday = 1797148800  # Sun 13 Dec 2026, 13:30 IST
+    line = integrations.today(sunday)
+    assert line.startswith("Today is Sunday 13 December 2026, 13:30 (Asia/Kolkata).")
+    # Sunday's own weekend is half over: the first is next Saturday.
+    assert "Upcoming weekends: Sat 19 Dec - Sun 20 Dec 2026;" in line
+    assert "Sat 2 Jan - Sun 3 Jan 2027" in line and line.count(" - Sun ") == 6
+    assert (
+        integrations.today(sunday) in memory.build_context(room(), [], set(), sunday)[0]
+    )
+
+
+def test_look_up_keeps_sources_and_travel_links_for_the_answer_card(monkeypatch):
+    found = {
+        "answer": "About 10 hours.",
+        "sources": [
+            {"title": "Pune", "uri": "https://maps.google.com/x", "maps": True}
+        ],
+    }
+    monkeypatch.setattr(integrations, "look_up", lambda query: found)
+    pip = object.__new__(pip_agent.Pip)
+    pip.room_id, pip.current, pip.loop, pip.found = "room-one", "answer-1", None, []
+    args = {
+        "query": "bus Pune to Goa",
+        "origin": "Pune",
+        "destination": "Goa",
+        "date": "2027-01-23",
+    }
+    assert pip.tool("look_up", args, "bob", "answer-1") == found
+    assert pip.found[0]["maps"] is True
+    links = [s["uri"] for s in pip.found[1:]]
+    assert (
+        links[0]
+        == "https://www.google.com/travel/flights?q=Flights+from+Pune+to+Goa+on+2027-01-23"
+    )
+    assert (
+        links[2]
+        == "https://www.redbus.in/bus-tickets/pune-to-goa?onward=23-Jan-2027&doj=23-Jan-2027"
+    )
+    pip.found = []
+    pip.tool(
+        "look_up", args | {"date": "next friday"}, "bob", "answer-1"
+    )  # bad date: links without one
+    assert pip.found[-1]["uri"] == "https://www.redbus.in/bus-tickets/pune-to-goa"
+
+
 # ---- notes: deletion ------------------------------------------------------------
 
 
@@ -367,7 +415,9 @@ def test_hedged_returns_the_first_success_and_retries_failures():
             raise TimeoutError
         return "ok"
 
-    assert integrations.hedged(fail_once, delays=(5.0,)) == "ok"  # failure: backup at once
+    assert (
+        integrations.hedged(fail_once, delays=(5.0,)) == "ok"
+    )  # failure: backup at once
 
     def always_fails():
         raise TimeoutError

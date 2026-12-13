@@ -256,7 +256,7 @@ input::placeholder { color: currentColor; opacity: 0.45; }
   .bento { grid-template-columns: 1fr; }
   .span-2, .proposals { grid-column: auto; }
   .add-proposal { grid-template-columns: 1fr; }
-  .room, .plan { padding-bottom: 220px; }
+  .room, .plan, .notes-page { padding-bottom: 220px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -283,7 +283,26 @@ textarea { resize: vertical; line-height: 1.4; }
 .modal-card ul { padding-left: 18px; margin: 0 0 16px; }
 .notes-page { position: relative; z-index: 1; max-width: 1120px; margin: 0 auto; padding: 16px clamp(20px, 4vw, 48px) 150px; }
 .notes { display: grid; grid-template-columns: minmax(240px, 340px) 1fr; gap: 14px; align-items: start; }
-.notes-side { display: grid; gap: 14px; position: sticky; top: 84px; }
+.notes > * { min-width: 0; }
+.notes-side { display: grid; gap: 14px; }
+.fold { list-style: none; display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin: -12px 0; cursor: pointer; }
+.fold::-webkit-details-marker { display: none; }
+.fold::after { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--ink-2); border-bottom: 2px solid var(--ink-2); transform: rotate(45deg); transition: transform 0.2s; margin-right: 4px; }
+details[open] > .fold::after { transform: rotate(-135deg); }
+details[open] > .fold { margin-bottom: 0; }
+.fold:focus-visible { outline: 2px solid var(--amber); outline-offset: 4px; border-radius: 8px; }
+.transcript li { overflow-wrap: anywhere; }
+.maps-label { font-family: Roboto, system-ui, sans-serif; font-weight: 400; white-space: nowrap; }
+.notes-error { margin: 0 4px; }
+.choices { margin-bottom: 8px; }
+.amount.range { font-size: clamp(1.4rem, 5vw, 2.2rem); }
+.choices-name { font-weight: 600; margin: 0 0 8px; }
+.add-place { gap: 8px; }
+.add-place label, .budget-slot label { display: grid; gap: 4px; font-size: 0.8rem; text-align: left; }
+.add-place input, .budget-slot input { width: 100%; }
+.budget-slot .row label { flex: 1 1 120px; }
+.getting-there { margin-top: 12px; display: grid; gap: 6px; }
+.getting-there label { display: grid; gap: 4px; font-size: 0.85rem; max-width: 260px; }
 .note-card, .transcript { border-radius: 20px; padding: 16px 18px; }
 .summary { white-space: pre-line; font-size: 0.92rem; line-height: 1.5; margin-top: 6px; }
 .usage { list-style: none; padding: 0; margin: 8px 0; font-size: 0.8rem; display: grid; gap: 4px; }

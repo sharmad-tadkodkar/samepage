@@ -279,8 +279,8 @@ def apply(data: dict, uid: str, action, draft: dict | None = None) -> None:
     status = state(plan, item)
 
     if isinstance(action, EditEnquiry):
-        if not is_owner:
-            raise HTTPException(403, "Only the room owner can edit an enquiry.")
+        # Any active member may edit (membership is checked before this runs); the
+        # edit clears every vote and only the owner can send, so no edit sends alone.
         if status not in EDITABLE:
             raise HTTPException(409, "This enquiry can no longer be edited.")
         if item["revision"] != action.revision:

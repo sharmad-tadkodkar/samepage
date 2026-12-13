@@ -153,7 +153,14 @@ def test_votes_are_strict_frozen_and_reset_by_any_edit(room, state):
         "subject": "Enquiry",
         "body": "Hello",
     }
-    assert post("bob", "/enquiries", edit).status_code == 403
+    # Any member edits, the vendor included; the edit clears Alice's vote too.
+    ok("alice", "/enquiries", vote | {"approve": True})
+    by_bob = ok("bob", "/enquiries", edit)["enquiries"][0]
+    assert by_bob["edited_by"] == "bob" and by_bob["votes"] == {}
+    assert by_bob["vendor"]["email"] == "desk@goatrips.example"
+    assert post("mallory", "/enquiries", edit).status_code in (403, 404)  # not a member
+    edit["revision"] = by_bob["revision"]
+    vote["revision"] = by_bob["revision"]
     assert (
         post(
             "alice", "/enquiries", edit | {"vendor_email": "a@b.co, c@d.co"}
@@ -165,7 +172,7 @@ def test_votes_are_strict_frozen_and_reset_by_any_edit(room, state):
         == 422
     )
     edited = ok("alice", "/enquiries", edit)["enquiries"][0]
-    assert edited["revision"] == e["revision"] + 1 and edited["votes"] == {}
+    assert edited["revision"] == by_bob["revision"] + 1 and edited["votes"] == {}
     assert "carol" in edited["voters"]  # voters re-frozen for the new revision
     assert (
         post("bob", "/enquiries", vote | {"approve": True}).status_code == 409

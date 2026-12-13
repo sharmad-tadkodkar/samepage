@@ -11,10 +11,12 @@ type Preference = EntryBase & {
   kind: "preference";
   destination: string;
   status: "personal";
+  rank?: number;
 };
 type Constraint = EntryBase & {
   kind: "constraint";
   budget_per_person_inr: number;
+  max_per_person_inr?: number | null;
   status: "pending" | "confirmed";
 };
 type Proposal = EntryBase & {
@@ -39,6 +41,11 @@ export const rupees = new Intl.NumberFormat("en-IN", {
   currency: "INR",
   maximumFractionDigits: 0,
 });
+const CHOICE = ["1st", "2nd", "3rd"];
+const amount = (c: Constraint) =>
+  rupees.format(c.budget_per_person_inr) +
+  (c.max_per_person_inr ? `–${rupees.format(c.max_per_person_inr)}` : "");
+const optional = (value: FormDataEntryValue | null) => (value ? Number(value) : null);
 
 /** Rolls up to the amount when a budget card appears. */
 function Ticker({ value }: { value: number }) {
@@ -120,7 +127,7 @@ export default function DecisionBoard({
       entry.kind === "preference"
         ? entry.destination
         : entry.kind === "constraint"
-          ? `${rupees.format(entry.budget_per_person_inr)} per person`
+          ? `${amount(entry)} per person`
           : entry.title;
     const open = editing === entry.id;
     const tilt = entry.kind === "preference" ? (index % 2 ? 2.5 : -3) : 0;
@@ -137,14 +144,16 @@ export default function DecisionBoard({
         {entry.kind === "constraint" && <p className="eyebrow">Group budget</p>}
         <div className="entry-head">
           {entry.kind === "constraint" ? (
-            <strong className="amount">
-              <Ticker value={entry.budget_per_person_inr} />
+            <strong className={entry.max_per_person_inr ? "amount range" : "amount"}>
+              {entry.max_per_person_inr ? amount(entry) : <Ticker value={entry.budget_per_person_inr} />}
               <small> per person</small>
             </strong>
           ) : (
             <strong className="place">{title}</strong>
           )}
-          <span className={`pill ${entry.status}`}>{entry.status}</span>
+          <span className={`pill ${entry.status}`}>
+            {entry.kind === "preference" ? `${CHOICE[(entry.rank ?? 1) - 1]} choice` : entry.status}
+          </span>
         </div>
         <p className="board-source">
           {name(entry.participant_id)} · revision {entry.revision}
@@ -164,6 +173,30 @@ export default function DecisionBoard({
           </p>
         )}
         <div className="entry-actions">
+          {entry.kind === "preference" && editable && mine.length > 1 && (
+            <>
+              {mine.indexOf(entry) > 0 && (
+                <button
+                  className="btn-link"
+                  aria-label={`Move ${entry.destination} up`}
+                  disabled={busy}
+                  onClick={() => void move(entry, -1)}
+                >
+                  ↑ Up
+                </button>
+              )}
+              {mine.indexOf(entry) < mine.length - 1 && (
+                <button
+                  className="btn-link"
+                  aria-label={`Move ${entry.destination} down`}
+                  disabled={busy}
+                  onClick={() => void move(entry, 1)}
+                >
+                  ↓ Down
+                </button>
+              )}
+            </>
+          )}
           {entry.kind === "constraint" &&
             entry.status === "pending" &&
             uid === owner && (
@@ -203,7 +236,8 @@ export default function DecisionBoard({
             animate={{ opacity: 1, height: "auto" }}
             onSubmit={(event) => {
               event.preventDefault();
-              const value = new FormData(event.currentTarget).get("correction");
+              const values = new FormData(event.currentTarget);
+              const value = values.get("correction");
               void save(
                 entry.kind === "preference"
                   ? { ...revision, action: "correct_preference", destination: value }
@@ -211,6 +245,7 @@ export default function DecisionBoard({
                       ...revision,
                       action: "correct_budget",
                       budget_per_person_inr: Number(value),
+                      max_per_person_inr: optional(values.get("max")),
                     },
               ).then((ok) => ok && setEditing(""));
             }}
@@ -238,6 +273,19 @@ export default function DecisionBoard({
                 />
               )}
             </label>
+            {entry.kind === "constraint" && (
+              <label>
+                Up to (optional)
+                <input
+                  name="max"
+                  type="number"
+                  defaultValue={entry.max_per_person_inr ?? ""}
+                  min={1}
+                  max={10000000}
+                  step={1}
+                />
+              </label>
+            )}
             <button className="btn-light btn-small" disabled={busy}>
               {entry.status === "confirmed"
                 ? "Save confirmed budget"
@@ -251,6 +299,38 @@ export default function DecisionBoard({
 
   const of = (kind: Entry["kind"]) =>
     board.entries.filter((entry) => entry.kind === kind);
+  const places = (of("preference") as Preference[]).sort((a, b) => (a.rank ?? 1) - (b.rank ?? 1));
+  const placesOf = (pid: string) => places.filter((p) => p.participant_id === pid);
+  const mine = placesOf(uid);
+  const people = [uid, ...new Set(places.map((p) => p.participant_id))].filter(
+    (pid, i, all) => all.indexOf(pid) === i && (pid === uid || placesOf(pid).length),
+  );
+  const myBudget = (of("constraint") as Constraint[]).some(
+    (c) => c.participant_id === uid && c.status === "pending",
+  );
+  function move(entry: Preference, step: number) {
+    const ids = mine.map((p) => p.id);
+    const at = ids.indexOf(entry.id);
+    [ids[at], ids[at + step]] = [ids[at + step], ids[at]];
+    return save({ action: "rank_preferences", ids });
+  }
+  async function addPlace(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const destination = new FormData(form).get("place");
+    if (await save({ action: "set_preference", destination })) form.reset();
+  }
+  async function suggestBudget(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const body = {
+      action: "suggest_budget",
+      budget_per_person_inr: Number(values.get("budget")),
+      max_per_person_inr: optional(values.get("max")),
+    };
+    if (await save(body)) form.reset();
+  }
   if (part === "proposals")
     return (
       <section aria-label="Draft proposals" className="card proposals">
@@ -278,21 +358,48 @@ export default function DecisionBoard({
       <p className="display">Where to, team?</p>
       {error && <p role="alert">{error}</p>}
       <h3 className="sr-only">Personal preferences</h3>
-      <div className="postcards">
-        {of("preference").map(renderEntry)}
-        {of("preference").length < 3 && (
-          <div className="board-entry slot" aria-hidden="true">
-            Say a place out loud
+      {people.map((pid) => (
+        <div key={pid} className="choices" role="group" aria-label={`${name(pid)}'s places`}>
+          <p className="choices-name">
+            {pid === uid ? "Your places" : name(pid)}{" "}
+            <span className="fine">(up to 3, in order)</span>
+          </p>
+          <div className="postcards">
+            {placesOf(pid).map((p) => renderEntry(p, places.indexOf(p)))}
+            {pid === uid && mine.length < 3 && (
+              <form className="board-entry slot add-place" onSubmit={(e) => void addPlace(e)}>
+                <label>
+                  Add a place
+                  <input name="place" required maxLength={80} placeholder="Or say it out loud" />
+                </label>
+                <button className="btn-light btn-small" disabled={busy}>
+                  Add
+                </button>
+              </form>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      ))}
       <h3 className="sr-only">Group constraints</h3>
       <div className="budgets">
         {of("constraint").map(renderEntry)}
-        {of("constraint").length === 0 && (
-          <div className="board-entry slot budget-slot">
-            Suggest a budget in rupees per person. The room owner confirms it for the group.
-          </div>
+        {!myBudget && (
+          <form className="board-entry slot budget-slot" onSubmit={(e) => void suggestBudget(e)}>
+            <p>Suggest a budget per person, one amount or a range. The room owner confirms it for the group.</p>
+            <div className="row">
+              <label>
+                Your budget (INR)
+                <input name="budget" type="number" min={1} max={10000000} step={1} required placeholder="40000" />
+              </label>
+              <label>
+                Up to (optional)
+                <input name="max" type="number" min={1} max={10000000} step={1} placeholder="60000" />
+              </label>
+            </div>
+            <button className="btn-light btn-small" disabled={busy}>
+              Suggest budget
+            </button>
+          </form>
         )}
       </div>
     </section>

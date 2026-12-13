@@ -594,3 +594,49 @@ explicit member-approval gates. Decisions:
 - **Stale notes above.** The Phase 3 notes on `gemini_turn.py` and the old `ready`
   state describe code that has since been removed.
 
+
+## 2026-12-13 — Conversational Pip, live info, ranked choices
+
+Feedback from the first full manual run of `VOICE_CHECK_2.md`.
+
+- **Pip now knows the date.** Every answer, look-up, research and summary prompt
+  starts with today's date in `PIP_TIMEZONE` and the next six weekends, computed in
+  code (`integrations.today`). Without it Pip suggested weekends that had passed.
+  Probe 2026-12-13: "two good weekends in January" → 15–17 and 22–24 January 2027.
+- **Google Maps grounding** sits beside Google Search in `look_up` (Gemini 3.5
+  Flash-Lite on `global` supports both in one call). Measured 2.4–3.5 s. Maps sources
+  must be shown next to the answer, labelled "Google Maps" unaltered, and voice
+  products need a standing disclosure, so Notes shows sources under each Pip answer
+  and the line "Pip's answers may include Google Maps information."
+- **Travel sites by search, not APIs.** Look-ups and research prefer Thrillophilia,
+  Klook and Tripadvisor pages through Google Search grounding. Tripadvisor's Content
+  API forbids AI use without a signed agreement; Klook and Thrillophilia publish no
+  open API.
+- **No transport API.** Amadeus closed self-service API keys on 17 July 2026; IRCTC
+  and redBus offer partner programmes only. Pip gives fares and journey times as web
+  estimates, and both Pip's answer cards and the approved plan show search links
+  (Google Flights, a trains search, redBus with the date; formats checked 2026-12-13).
+  Live seats and fares need a commercial API (Duffel is self-serve) if wanted later.
+- **Conversational Pip (reverses wake-word-only).** "Hey Pip" and "Pip, stop" stay as
+  the fast path. Otherwise, after a 1 s pause in the talk, one Flash-Lite call
+  (`turns.decide`, structured output, 2.5 s timeout, measured 1.0–1.6 s) chooses
+  `answer` (someone is talking to Pip: its name anywhere, or a follow-up), `chime`
+  (a wrong fact or past date, an unanswered factual question, a decision worth
+  noting) or `none`. Code owns timing: lines under 3 words are skipped unless Pip
+  spoke in the last 20 s; interim speech restarts the pause; at most one unasked point
+  every 2 minutes; an unasked point gets no write tools, may reply PASS, and is dropped
+  if someone starts talking; 4+ words of someone's interim speech stop Pip. The host
+  can switch to "only after Hey Pip" (`pip.mode = "asked"`). Cost: one decision per
+  pause in the talk, metered as `turns`. Risk: without headphones Pip's own voice can
+  reach a mic and stop Pip mid-answer; headphones remain the rule.
+  Local run: wake-word answer first audio 6.1 s (with a look-up); a no-wake-word answer
+  6.4 s from the end of the line (pause + decision + answer).
+- **Ranked choices.** Each person keeps up to 3 places ranked 1st–3rd (add, reorder,
+  withdraw closes the gap; a 4th is refused) instead of one that each new place
+  replaced. A budget may be a range; the group cap is the top of the confirmed range,
+  which research, proposals, conflicts and enquiries use. Research lists first choices
+  first and ranks options that match higher-ranked places first.
+- **Any member edits vendor enquiry drafts**, the recipient included. This stays safe
+  because any edit clears every vote and re-freezes voters, and only the host sends.
+- **Notes layout.** Each Notes section folds (state kept per browser); the side column
+  no longer sticks, which cut off its top cards on short windows.

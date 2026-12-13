@@ -27,8 +27,8 @@ class Heard(BaseModel):
 
 SYSTEM = (
     "You read lines spoken by ONE participant in a group travel-planning call. "
-    "Extract only what this person clearly states as their OWN view: a single preferred "
-    'destination ("I\'d love to go to Goa", "my vote is Kyoto") and/or an exact budget '
+    "Extract only what this person clearly states as their OWN view: one place they "
+    'would like to go to ("I\'d love to go to Goa", "my vote is Kyoto") and/or an exact budget '
     'per person in Indian rupees ("I can do 20,000 rupees each"). Ignore questions, '
     "hypotheticals, other people's views, other currencies, totals for the group and "
     "anything said to Pip. Use null when unsure. quote: their exact words, at most 15 "

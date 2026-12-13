@@ -16,6 +16,8 @@ const TABS: Record<View, string> = { room: "Room", plan: "Plan", notes: "Notes" 
 export default function TopBar({
   title,
   pipOn,
+  pipMode,
+  onPipMode,
   hearing,
   onConsent,
   connected,
@@ -31,6 +33,8 @@ export default function TopBar({
 }: {
   title: string;
   pipOn: boolean;
+  pipMode: "conversational" | "asked";
+  onPipMode?: (mode: "conversational" | "asked") => void; // host only
   hearing: string[];
   onConsent: (consent: boolean) => void;
   connected: boolean;
@@ -102,9 +106,21 @@ export default function TopBar({
               <div className="popover">
                 <h2 className="eyebrow">Pip is listening in this room</h2>
                 <p className="fine">
-                  Pip transcribes only people who opt in, keeps notes for 30 days and answers
-                  when someone says “Hey Pip”.
+                  Pip transcribes only people who opt in and keeps notes for 30 days.{" "}
+                  {pipMode === "conversational"
+                    ? "It joins the conversation: talk to it by name, and it may add a useful point."
+                    : "It speaks only when someone says “Hey Pip”."}
                 </p>
+                {onPipMode && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={pipMode === "conversational"}
+                      onChange={(e) => onPipMode(e.target.checked ? "conversational" : "asked")}
+                    />
+                    Pip joins in (off: only after “Hey Pip”)
+                  </label>
+                )}
                 <ul className="people">
                   {members
                     .filter((m) => m.active)

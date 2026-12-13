@@ -101,6 +101,52 @@ const JOB_LABEL: Record<Job["status"], string> = {
   stale: "Stale: requirements changed, result not applied",
 };
 
+/** Search links for getting to the approved destination. Estimates only; the same
+ * formats as integrations.travel_links (checked 2026-12-13). */
+function GettingThere({ destination, day }: { destination: string; day?: string }) {
+  const [from, setFrom] = useState(() => localStorage.getItem("samepage.from") ?? "");
+  const origin = from.trim();
+  const when = day ? ` on ${day}` : "";
+  const words = `from ${origin} to ${destination}${when}`;
+  const slug = `${origin}-to-${destination}`.toLowerCase().replace(/\s+/g, "-");
+  // redBus wants 23-Jan-2027; locale month names vary ("Sept"), so spell them out.
+  const [y, m, d] = (day ?? "").split("-");
+  const month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[Number(m) - 1];
+  const busDay = day ? `${d}-${month}-${y}` : "";
+  const links = [
+    ["Flights", "https://www.google.com/travel/flights?q=" + encodeURIComponent("Flights " + words)],
+    ["Trains", "https://www.google.com/search?q=" + encodeURIComponent("trains " + words)],
+    ["Buses", "https://www.redbus.in/bus-tickets/" + encodeURIComponent(slug) + (busDay ? `?onward=${busDay}&doj=${busDay}` : "")],
+  ];
+  return (
+    <div className="getting-there">
+      <h3 className="eyebrow">Getting there</h3>
+      <label>
+        From
+        <input
+          value={from}
+          maxLength={60}
+          placeholder="Your city"
+          onChange={(e) => {
+            setFrom(e.target.value);
+            localStorage.setItem("samepage.from", e.target.value);
+          }}
+        />
+      </label>
+      {origin && (
+        <p className="row">
+          {links.map(([label, href]) => (
+            <a key={label} href={href} target="_blank" rel="noreferrer" className="btn-ghost btn-small">
+              {label}
+            </a>
+          ))}
+        </p>
+      )}
+      <p className="fine">Search links only: fares and seats are on those sites.</p>
+    </div>
+  );
+}
+
 const CONFETTI = ["#5DCAA5", "#FAC775", "#F0997B", "#CECBF6", "#26215C"];
 /** A short burst when the group approves unanimously. */
 function Confetti() {
@@ -349,6 +395,18 @@ export default function Planning({
                       Reject
                     </button>
                   </div>
+                )}
+                {proposal.status === "approved" && (
+                  <GettingThere
+                    destination={
+                      proposal.options.find((o) => o.id === proposal.selected)?.destination ?? ""
+                    }
+                    day={
+                      action?.proposal_revision === proposal.revision
+                        ? action.preview.start_date
+                        : undefined
+                    }
+                  />
                 )}
                 {isOwner && proposal.status === "rejected" && (
                   <p className="board-source">

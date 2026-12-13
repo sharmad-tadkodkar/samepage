@@ -87,7 +87,7 @@ POLICY = {
         "where": "enquiry",
     },
     "edit_enquiry": {
-        "caller": "owner",
+        "caller": "member",
         "gate": "resets_votes",
         "effect": "room",
         "where": "enquiry",

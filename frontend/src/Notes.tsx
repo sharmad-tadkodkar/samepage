@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { User } from "firebase/auth";
 import { Icon } from "./ui";
 
@@ -12,6 +12,7 @@ export type Line = {
   question?: string;
   asker?: string;
   cites?: string[];
+  sources?: { title: string; uri: string; maps?: boolean }[];
 };
 type Part = { id: string; start: number; end: number; text: string };
 type Usage = {
@@ -19,6 +20,32 @@ type Usage = {
   usd: number;
   unpriced: string[];
 } | null;
+
+/** A Notes card that folds open and shut; each one remembers its state. */
+function Fold({ id, label, title, open, className, children }: {
+  id: string;
+  label: string;
+  title: string;
+  open: boolean;
+  className: string;
+  children: ReactNode;
+}) {
+  const key = "samepage.notes." + id;
+  const [shown] = useState(() => {
+    const saved = localStorage.getItem(key);
+    return saved === null ? open : saved === "1";
+  });
+  return (
+    <section className={className} aria-label={label}>
+      <details open={shown} onToggle={(e) => localStorage.setItem(key, e.currentTarget.open ? "1" : "0")}>
+        <summary className="fold">
+          <h2 className="eyebrow">{title}</h2>
+        </summary>
+        {children}
+      </details>
+    </section>
+  );
+}
 
 const clock = (at: number) =>
   new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -95,8 +122,7 @@ export default function Notes({
   return (
     <div className="notes">
       <aside className="notes-side">
-        <section className="glass note-card" aria-label="Meeting summary">
-          <h2 className="eyebrow">Summary</h2>
+        <Fold id="summary" label="Meeting summary" title="Summary" open className="glass note-card">
           <p className="summary">{summary || "Pip summarises every five minutes of conversation."}</p>
           {parts.length > 1 && (
             <details>
@@ -111,10 +137,10 @@ export default function Notes({
               ))}
             </details>
           )}
-        </section>
+        </Fold>
         {host && usage && (
-          <section className="glass note-card" aria-label="Pip usage">
-            <h2 className="eyebrow">Pip usage in this room</h2>
+          <Fold id="usage" label="Pip usage" title="Pip usage in this room" open={false} className="glass note-card">
+            {!usage.lines.length && <p className="fine">Nothing metered yet.</p>}
             <ul className="usage">
               {usage.lines.map((l) => (
                 <li key={l.unit}>
@@ -129,10 +155,9 @@ export default function Notes({
               {usage.unpriced.length ? `, plus ${usage.unpriced.length} unpriced units` : ""}. Your
               Google Cloud and LiveKit bills are the source of truth.
             </p>
-          </section>
+          </Fold>
         )}
-        <section className="glass note-card" aria-label="Your data">
-          <h2 className="eyebrow">Your data</h2>
+        <Fold id="data" label="Your data" title="Your data" open={false} className="glass note-card">
           <p className="fine">Notes auto-delete after 30 days. Only room members can read them.</p>
           {confirm ? (
             <div className="sheet">
@@ -160,11 +185,11 @@ export default function Notes({
               )}
             </div>
           )}
-          {error && <p role="alert" className="fine">{error}</p>}
-        </section>
+        </Fold>
+        {error && <p role="alert" className="fine notes-error">{error}</p>}
       </aside>
-      <section className="transcript glass" aria-label="Transcript">
-        <h2 className="eyebrow">Transcript</h2>
+      <Fold id="transcript" label="Transcript" title="Transcript" open className="transcript glass">
+        <p className="fine">Pip's answers may include Google Maps information.</p>
         {lines.length === 0 ? (
           <p className="fine">
             Nothing yet. When the host turns Pip on, it writes down what people who opted in say.
@@ -175,7 +200,8 @@ export default function Notes({
               line.kind === "pip" ? (
                 <li key={line.id} id={`line-${line.id}`} className="qa" aria-label="Pip answer">
                   <p className="fine">
-                    <time>{clock(line.at)}</time> {name(line.asker)} asked: {line.question}
+                    <time>{clock(line.at)}</time>{" "}
+                    {line.asker ? `${name(line.asker)} asked: ${line.question}` : "Pip joined in"}
                   </p>
                   <p>
                     <Icon name="sparkle" /> <b>Pip:</b> {line.text}
@@ -193,6 +219,25 @@ export default function Notes({
                       })}
                     </p>
                   )}
+                  {!!line.sources?.length && (
+                    <p className="fine sources-row">
+                      Sources:{" "}
+                      {line.sources.map((s) => (
+                        <a key={s.uri} href={s.uri} target="_blank" rel="noreferrer" className="cite">
+                          {s.maps ? (
+                            <>
+                              {s.title} ·{" "}
+                              <span translate="no" className="maps-label">
+                                Google Maps
+                              </span>
+                            </>
+                          ) : (
+                            s.title
+                          )}
+                        </a>
+                      ))}
+                    </p>
+                  )}
                 </li>
               ) : (
                 <li key={line.id} id={`line-${line.id}`} data-line-speaker={line.uid}>
@@ -202,7 +247,7 @@ export default function Notes({
             )}
           </ol>
         )}
-      </section>
+      </Fold>
     </div>
   );
 }

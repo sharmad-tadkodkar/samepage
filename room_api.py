@@ -10,7 +10,7 @@ from collections.abc import Callable
 from datetime import timedelta
 from functools import lru_cache
 from types import SimpleNamespace
-from typing import Annotated
+from typing import Annotated, Literal
 
 import firebase_admin
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
@@ -88,6 +88,8 @@ class VoiceRequest(BaseModel):
 class PipSwitch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     on: bool
+    # conversational: Pip decides when to speak; asked: only after "Hey Pip"
+    mode: Literal["conversational", "asked"] | None = None
 
 
 class Meta(BaseModel):
@@ -220,7 +222,13 @@ def change(
             if data["owner"] != uid:
                 raise HTTPException(403, "Only the host can change this.")
             if action == "pip":
-                data["pip"] = {"on": body.on, "by": uid, "at": time.time()}
+                mode = body.mode or data.get("pip", {}).get("mode", "conversational")
+                data["pip"] = {
+                    "on": body.on,
+                    "by": uid,
+                    "at": time.time(),
+                    "mode": mode,
+                }
             else:
                 data.update(title=body.title, agenda=body.agenda)
         elif action == "suggestion":

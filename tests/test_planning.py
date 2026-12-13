@@ -465,3 +465,42 @@ def test_model_armor_response_parsing(monkeypatch):
     )
     with pytest.raises(RuntimeError):
         integrations.screen("x")  # incomplete scan never passes
+
+
+def test_options_matching_first_choices_rank_first_within_the_cap():
+    items = [
+        {
+            "id": "a",
+            "name": "A",
+            "destination": "Kerala backwaters",
+            "nights": 3,
+            "cost_per_person_inr": 30000,
+        },
+        {
+            "id": "b",
+            "name": "B",
+            "destination": "North Goa",
+            "nights": 3,
+            "cost_per_person_inr": 45000,
+        },
+        {
+            "id": "c",
+            "name": "C",
+            "destination": "Ooty",
+            "nights": 3,
+            "cost_per_person_inr": 20000,
+        },
+        {
+            "id": "d",
+            "name": "D",
+            "destination": "South Goa",
+            "nights": 4,
+            "cost_per_person_inr": 70000,
+        },
+    ]
+    ranked = planning.rank(60000, ["Goa", "Kerala"], items)  # Goa is the first choice
+    assert [o["id"] for o in ranked["options"]] == ["b", "a", "c"]
+    assert ranked["options"][2]["matches_preference"] is False
+    assert [o["id"] for o in ranked["excluded"]] == ["d"] and "_order" not in ranked[
+        "excluded"
+    ][0]

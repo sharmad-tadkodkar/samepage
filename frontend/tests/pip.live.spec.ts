@@ -49,6 +49,10 @@ test("always-on Pip: opted-in transcript, wake question, speaker-only suggestion
     // Bob deletes his lines; they disappear for everyone.
     await bob.getByRole("button", { name: "Leave voice", exact: true }).click();
     await openNotes(bob);
+    const data = bob.getByRole("region", { name: "Your data" });
+    if (!(await data.getByRole("button", { name: "Delete my lines" }).isVisible())) {
+      await data.getByText("Your data").click(); // folded by default
+    }
     await bob.getByRole("button", { name: "Delete my lines" }).click();
     await bob.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(transcript).not.toContainText("Pip Bob", { timeout: 20000 });
@@ -61,6 +65,30 @@ test("always-on Pip: opted-in transcript, wake question, speaker-only suggestion
     await expect(alice.locator('[data-voice-participant="samepage-ai"]')).toHaveCount(0, {
       timeout: 20000,
     });
+  } finally {
+    await Promise.all(browsers.map((browser) => browser.close()));
+  }
+});
+
+test("conversational Pip answers when talked to by name, without \"Hey Pip\"", async () => {
+  test.skip(
+    !process.env.PIP_SMOKE,
+    "Requires the real worker, Speech-to-Text/Text-to-Speech and BOARD_TEST_WAV_DIR",
+  );
+  test.setTimeout(300000);
+  const browsers: Browser[] = [];
+  try {
+    // nowake: "So what do you think, Pip, is January too hot for a beach trip to Goa?"
+    const alice = await participant(browsers, "nowake", "Pip Alice");
+    await expect(alice.getByRole("button", { name: "Pip on · hears 1 of 1" })).toBeVisible({
+      timeout: 60000,
+    });
+    await speak(alice);
+    await openNotes(alice);
+    const card = alice.getByRole("listitem", { name: "Pip answer" }).first();
+    await expect(card).toContainText("Pip Alice asked:", { timeout: HEARD });
+    await expect(card).toContainText(/january/i);
+    await quiet(alice);
   } finally {
     await Promise.all(browsers.map((browser) => browser.close()));
   }

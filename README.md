@@ -253,6 +253,7 @@ clip correction 'Hey Pip, please change my budget suggestion to fifty thousand I
 clip question 'Hey Pip, which month is best for a beach trip to Goa?'
 clip goa 'Honestly, I would really love a trip to Goa this time.'
 clip carol 'This is Carol. I am talking but I have not let Pip hear me.'
+clip nowake 'So what do you think, Pip, is January too hot for a beach trip to Goa?'
 # say drops trailing silence; pad each clip with 60 s of it
 python3 -c 'import glob, wave
 for f in glob.glob("*.wav"):

@@ -2,11 +2,8 @@
 bounded context for an answer. Firestore holds everything; the worker only
 caches recent lines. Transcript text is data: prompts say so explicitly."""
 
-import os
 import re
 import time
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -28,8 +25,7 @@ def clip(text: str, limit: int) -> str:
 
 
 def clock(at: float) -> str:
-    zone = ZoneInfo(os.getenv("PIP_TIMEZONE", "Asia/Kolkata"))
-    return datetime.fromtimestamp(at, zone).strftime("%H:%M")
+    return integrations.local(at).strftime("%H:%M")
 
 
 def board_facts(room: dict) -> str:
@@ -38,10 +34,14 @@ def board_facts(room: dict) -> str:
     for e in room["board"]["entries"]:
         who = names.get(e["participant_id"], "Participant")
         if e["kind"] == "preference" and e["status"] == "personal":
-            facts.append(f"- {who} prefers {e['destination']} (personal)")
-        elif e["kind"] == "constraint" and e["status"] != "withdrawn":
             facts.append(
-                f"- Budget INR {e['budget_per_person_inr']} per person ({e['status']}, suggested by {who})"
+                f"- {who}'s choice {e.get('rank', 1)}: {e['destination']} (personal)"
+            )
+        elif e["kind"] == "constraint" and e["status"] != "withdrawn":
+            top = e.get("max_per_person_inr")
+            amount = f"{e['budget_per_person_inr']}" + (f" to {top}" if top else "")
+            facts.append(
+                f"- Budget INR {amount} per person ({e['status']}, suggested by {who})"
             )
         elif e["kind"] == "proposal" and e["status"] == "draft":
             facts.append(
@@ -82,7 +82,7 @@ def build_context(
         labels[label] = line["id"]
         size += len(text) + 1
     parts = [
-        f"Now: {clock(now)}. Room: {room['title']}",
+        f"{integrations.today(now)} Room: {room['title']}",
         "Agenda:\n" + clip(room["agenda"] or "(none)", BUDGET["agenda"]),
         "People:\n" + clip(people, BUDGET["people"]),
         "Decision board:\n" + clip(board_facts(room), BUDGET["board"]),
@@ -121,7 +121,7 @@ def summarise(lines: list[dict]) -> str:
         "summary",
         as_text(lines),
         system=(
-            "Summarise this part of a group travel-planning call in at most 6 short bullet "
+            f"{integrations.today()} Summarise this part of a group travel-planning call in at most 6 short bullet "
             "points. Keep who said what, decisions, numbers and open questions, with clock "
             "times. " + DATA_RULE
         ),

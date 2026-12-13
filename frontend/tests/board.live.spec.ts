@@ -23,7 +23,7 @@ test("spoken preferences and budget sync with provenance, correction and conflic
       timeout: HEARD,
     });
     await quiet(alice);
-    await expect(tokyo).toContainText("personal");
+    await expect(tokyo).toContainText("1st choice"); // personal, ranked first
     await speak(bob);
     await expect(
       alice.getByRole("article", { name: /^(Goa|Goa, India)$/i }),

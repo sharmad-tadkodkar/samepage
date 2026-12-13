@@ -33,6 +33,7 @@ import memory
 import room_api
 import telemetry
 import transcript
+import turns
 import usage
 import wake
 from agent_control import AGENT_ID, AGENT_NAME, authorize, lease
@@ -148,6 +149,8 @@ class Listener:
             text = event.alternatives[0].text.strip()
             if kind == stt.SpeechEventType.INTERIM_TRANSCRIPT:
                 started = started or time.time()
+                if self.ctl.turns:
+                    self.ctl.turns.interim(text)
                 if wake.addressed(text):
                     await self.ctl.hint(self.uid)
             elif kind == stt.SpeechEventType.FINAL_TRANSCRIPT and text:
@@ -199,6 +202,7 @@ class Controller:
         self.suggester = Suggester(self.room_id)
         self.stt = None
         self.pip: Pip | None = None
+        self.turns: turns.Turns | None = None
         self.counts = {"lines": 0, "answers": 0}
 
     # ---- consent gate ------------------------------------------------------
@@ -300,6 +304,20 @@ class Controller:
         if self.state == "listening" and self.asker == uid:
             await self.announce("on")
         self.suggester.add(saved)
+        self.turns.line(saved)
+
+    def mode(self) -> str:
+        return ((self.room or {}).get("pip") or {}).get("mode", "conversational")
+
+    async def decide(self, recent: list[dict], new: int) -> turns.Decision:
+        since = time.monotonic() - self.pip.spoke_at
+        return await asyncio.to_thread(
+            turns.decide,
+            recent,
+            new,
+            (self.room or {}).get("agenda", ""),
+            since if since != float("inf") else None,
+        )
 
     def context(self) -> tuple[str, dict[str, str]]:
         return memory.build_context(
@@ -421,6 +439,10 @@ class Controller:
             self.store,
         )
         await self.pip.publish()
+        self.turns = turns.Turns(
+            self.decide, self.pip, self.mode, lambda: list(self.recent)
+        )
+        self.pip.quiet_for = self.turns.quiet_for
         self.ctx.room.local_participant.register_rpc_method("samepage.ai", self.control)
         for event in (
             "participant_connected",
@@ -460,7 +482,13 @@ class Controller:
         with contextlib.suppress(Exception):
             await asyncio.to_thread(lease, self.room_id, self.lease_owner, release=True)
         await asyncio.to_thread(usage.flush, self.room_id)
-        telemetry.event(log, "pip_session", samepage_room=self.room_id, **self.counts)
+        telemetry.event(
+            log,
+            "pip_session",
+            samepage_room=self.room_id,
+            **self.counts,
+            **(self.turns.counts if self.turns else {}),
+        )
 
 
 async def request(job: JobRequest):

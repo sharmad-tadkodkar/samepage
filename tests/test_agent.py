@@ -227,6 +227,7 @@ def test_lines_route_to_pip_hush_or_suggestions(monkeypatch):
         c.room = room(True, [member("alice"), member("bob")])
         c.pip = SimpleNamespace(ask=Mock(), hush=Mock())
         c.suggester = SimpleNamespace(add=Mock())
+        c.turns = SimpleNamespace(line=Mock())
 
         def line(uid, text):
             now = time.time()
@@ -245,6 +246,8 @@ def test_lines_route_to_pip_hush_or_suggestions(monkeypatch):
         assert (
             c.suggester.add.call_args.args[0]["text"] == "I'd really love to go to Goa"
         )
+        # Lines not addressed with "Hey Pip" go to the turn-taker too.
+        assert c.turns.line.call_args.args[0]["text"] == "I'd really love to go to Goa"
         await c.on_line(line("bob", "Hey Pip"))  # bare wake: next line is the question
         await c.on_line(line("bob", "what did we decide about the budget"))
         assert c.pip.ask.call_args.args == (

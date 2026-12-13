@@ -8,15 +8,15 @@ const INK = "#26215C";
 function tipFor(mood: Mood, host: boolean, pipOn: boolean, consent: boolean, present: boolean) {
   if (!pipOn)
     return host
-      ? "Pip is asleep. Tap to turn Pip on for this room: it transcribes people who opt in and answers when someone says “Hey Pip”."
+      ? "Pip is asleep. Tap to turn Pip on for this room: it transcribes people who opt in and joins the conversation when people talk to it."
       : "Pip is asleep. Only the host can turn Pip on for this room.";
   if (mood === "thinking") return "Pip is working on an answer.";
   if (mood === "speaking") return "Pip is answering the room.";
   if (!present) return "Pip is on and joins when people are in voice.";
   const you = consent ? "Pip hears you" : "Pip does not hear you";
   return host
-    ? `${you}. Say “Hey Pip, …” to ask. Tap to turn Pip off for everyone.`
-    : `${you}. Say “Hey Pip, …” to ask. Tap to ${consent ? "stop Pip hearing you" : "let Pip hear you"}.`;
+    ? `${you}. Talk to Pip by name. Tap to turn Pip off for everyone.`
+    : `${you}. Talk to Pip by name. Tap to ${consent ? "stop Pip hearing you" : "let Pip hear you"}.`;
 }
 
 function Face({ mood }: { mood: Mood }) {

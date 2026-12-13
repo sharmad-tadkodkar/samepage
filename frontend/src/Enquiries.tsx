@@ -17,6 +17,7 @@ export type Enquiry = {
   ref: string;
   proposal_revision: number;
   revision: number;
+  edited_by?: string;
   vendor: { name: string; email: string } | null;
   draft: { subject: string; body: string };
   voters: string[];
@@ -142,6 +143,7 @@ export default function Enquiries({
             {e.vendor ? `To ${e.vendor.name} <${e.vendor.email}>` : "No vendor yet"} ·{" "}
             <span className={`pill ${e.state}`}>{LABEL[e.state]}</span>
           </h4>
+          {e.edited_by && <p className="fine">Edited by {name(e.edited_by)}</p>}
           {editing === e.id ? (
             <form
               className="enquiry-form"
@@ -241,7 +243,7 @@ export default function Enquiries({
                 <button
                   className="btn-teal"
                   disabled={busy || !e.vendor}
-                  title={e.vendor ? undefined : "The host adds the vendor first"}
+                  title={e.vendor ? undefined : "Add a vendor first"}
                   onClick={() =>
                     void save({
                       action: "vote_enquiry",
@@ -269,7 +271,7 @@ export default function Enquiries({
                 </button>
               </>
             )}
-            {isOwner && EDITABLE.has(e.state) && editing !== e.id && (
+            {EDITABLE.has(e.state) && editing !== e.id && (
               <button className="btn-ghost" disabled={busy} onClick={() => edit(e)}>
                 {e.vendor ? "Edit" : "Add vendor and edit"}
               </button>

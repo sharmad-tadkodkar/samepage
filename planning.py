@@ -102,10 +102,11 @@ def plan_state(data: dict) -> dict:
 
 
 def confirmed_budget(data: dict) -> int | None:
+    """The group's hard cap per person: the top of a confirmed range."""
     board = Board.model_validate(data.get("board", {}))
     return next(
         (
-            e.budget_per_person_inr
+            e.cap
             for e in board.entries
             if isinstance(e, Constraint) and e.status == "confirmed"
         ),
@@ -161,13 +162,18 @@ def apply(
         if active_job(plan, now):
             return  # repeated requests reuse the running job
         board = Board.model_validate(data.get("board", {}))
-        destinations = sorted(
-            {
-                e.destination
+        ranked = sorted(
+            (
+                e
                 for e in board.entries
                 if isinstance(e, Preference) and e.status == "personal"
-            }
-        )[:6]
+            ),
+            key=lambda e: e.rank,
+        )
+        places: dict[str, str] = {}  # first choices first, each place once
+        for e in ranked:
+            places.setdefault(e.destination.casefold(), e.destination)
+        destinations = list(places.values())[:6]
         plan["jobs"] = plan["jobs"][-9:] + [
             {
                 "id": uuid4().hex,
@@ -307,20 +313,22 @@ def claim(data: dict, job_id: str, now: float) -> dict | None:
 
 
 def rank(budget: int, destinations: list[str], items: list[dict]) -> dict:
-    """Deterministic hard-constraint filter; preferences rank first."""
+    """Deterministic hard-constraint filter; options matching higher-ranked
+    preferences (destinations is ordered first choices first) come first."""
     wanted = [d.casefold() for d in destinations]
     options, excluded = [], []
     for item in items:
         place = item["destination"].casefold()
-        option = item | {"matches_preference": any(w in place for w in wanted)}
+        order = next((n for n, w in enumerate(wanted) if w in place), len(wanted))
+        option = item | {"matches_preference": order < len(wanted), "_order": order}
         if item["cost_per_person_inr"] <= budget:
             options.append(option)
         else:
             excluded.append(
                 option | {"over_by_inr": item["cost_per_person_inr"] - budget}
             )
-    options.sort(key=lambda o: (not o["matches_preference"], o["cost_per_person_inr"]))
-    excluded.sort(key=lambda o: (not o["matches_preference"], o["over_by_inr"]))
+    options.sort(key=lambda o: (o.pop("_order"), o["cost_per_person_inr"]))
+    excluded.sort(key=lambda o: (o.pop("_order"), o["over_by_inr"]))
     return {"options": options[:3], "excluded": excluded[:3]}
 
 

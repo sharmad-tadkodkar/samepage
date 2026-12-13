@@ -51,7 +51,7 @@ type Room = {
   owner: string;
   title: string;
   agenda: string;
-  pip: { on: boolean };
+  pip: { on: boolean; mode?: "conversational" | "asked" };
   notes: { summary: string; epoch: number };
   suggestions: Suggestion[];
   members: Member[];
@@ -255,6 +255,13 @@ function App() {
       setSavingConsent(false);
     }
   }
+  async function setPipMode(mode: "conversational" | "asked") {
+    try {
+      acceptRoom((await api<{ room: Room }>("/rooms/" + roomId + "/pip", { on: true, mode })).room);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not change how Pip joins in.");
+    }
+  }
   async function switchPip(on: boolean) {
     setSavingConsent(true);
     setConfirmPip(false);
@@ -382,6 +389,8 @@ function App() {
             key={room.id}
             title={room.title}
             pipOn={pipOn}
+            pipMode={room.pip?.mode ?? "conversational"}
+            onPipMode={host ? (mode) => void setPipMode(mode) : undefined}
             hearing={ai?.hearing ?? []}
             onConsent={(consent) => void setConsent(consent)}
             connected={connected}
@@ -582,7 +591,7 @@ function App() {
                 <ul className="fine">
                   <li>Pip writes down what people say, but only people who tap “Let Pip hear me”.</li>
                   <li>Everyone sees when Pip is on and who it hears.</li>
-                  <li>Say “Hey Pip, …” to ask it something. It answers out loud.</li>
+                  <li>Talk to Pip by name (“Pip, …”) and it answers out loud. It may also add a useful point; you can switch that off.</li>
                   <li>Notes are kept for 30 days. You can delete them at any time.</li>
                 </ul>
                 <button className="btn-teal" onClick={() => void switchPip(true)}>
