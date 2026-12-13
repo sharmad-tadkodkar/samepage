@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openPeople } from "./voice-helpers";
 test("real Firebase rooms: invite, two users, refresh, consent, leave and rejoin", async ({
   browser,
 }) => {
@@ -25,6 +26,7 @@ test("real Firebase rooms: invite, two users, refresh, consent, leave and rejoin
     });
     await bob.getByRole("button", { name: "Join room" }).click();
     for (const page of [alice, bob]) {
+      await openPeople(page);
       await expect(page.getByText(/Alice · owner/)).toBeVisible();
       await expect(page.getByText(/Bob · member/)).toBeVisible({
         timeout: 20000,
@@ -33,16 +35,17 @@ test("real Firebase rooms: invite, two users, refresh, consent, leave and rejoin
         timeout: 20000,
       });
     }
-    await bob.getByLabel("Allow AI listening when available").click();
+    await bob.getByLabel("Let Pip hear me").click();
     await expect(
-      bob.getByLabel("Allow AI listening when available"),
+      bob.getByLabel("Let Pip hear me"),
     ).toBeChecked();
     await bob.reload();
+    await openPeople(bob);
     await expect(bob.getByText(/Bob · member.*\(you\)/)).toBeVisible({
       timeout: 20000,
     });
     await expect(
-      bob.getByLabel("Allow AI listening when available"),
+      bob.getByLabel("Let Pip hear me"),
     ).toBeChecked();
     await expect(bob.locator("li")).toHaveCount(2);
     await bob.getByRole("button", { name: "Leave room" }).click();
@@ -53,9 +56,10 @@ test("real Firebase rooms: invite, two users, refresh, consent, leave and rejoin
     await expect(bob.getByText("Room synced", { exact: true })).toBeVisible({
       timeout: 20000,
     });
+    await openPeople(bob);
     await expect(bob.locator("li")).toHaveCount(2);
     await expect(
-      bob.getByLabel("Allow AI listening when available"),
+      bob.getByLabel("Let Pip hear me"),
     ).not.toBeChecked();
   } finally {
     await a.close();

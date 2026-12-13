@@ -379,3 +379,264 @@ task at a time. A failed or slow renewal is retried. The turn stops only if the
 lease is held by another owner or has not been renewed for 15 seconds, before the
 20-second lease expires. Consent checks still fail closed and are no longer
 delayed by lease I/O.
+
+## 2026-12-06 — Phase 5 planning and consensus
+
+Plan state lives in the room document's `plan` field, beside the board, so the
+intent version, job status, proposal and votes change in one Firestore
+transaction. This gives atomic stale-result rejection without a queue or
+another collection. The cost is more contention on one document.
+
+The intent is version-tracked through a single dependency: the confirmed budget
+(the only hard constraint). Preferences are captured as a ranking hint when a
+job starts and do not bump the version, so a preference edit never invalidates
+approvals. Best-effort cancellation is omitted; the commit-time version check
+provides correctness.
+
+Research uses a clearly labelled local inventory with fictional prices and a
+configurable delay, so stale results can be shown live. A bounded two-thread
+executor runs jobs in whichever process accepted the request: the API, or the
+voice worker for the tool. A transactional queued → running claim ensures one
+runner per job. Deadlines turn abandoned jobs into failed ones.
+
+Approval is unanimous among the members active when the proposal revision was
+created. Votes require an explicit strict boolean from the authenticated member
+on the board. The model has no vote tool, and votes from earlier revisions are
+refused. Any owner revision or budget change clears eligibility. `prepare_action`
+creates a preview only. The owner, as stand-in account holder, confirms it to
+`ready`. No execution path exists until Phase 6 adds one behind these checks.
+
+The worker's per-check authorization timeout was raised from 3 to 8 seconds.
+Cold Firestore reads from this development machine measured 1.5–1.8 s, and
+occasional slower reads cancelled a first turn. Audio forwarding still stops
+2 seconds after the last successful consent check, so the longer timeout does
+not extend the time audio can flow without fresh authorization.
+
+## 2026-12-06 — Remove Phase 0 demo and starter
+
+Supersedes the Phase 0 decisions to preserve the static demo, its in-memory
+`/api/rooms` routes, the `/diagnostics` page and `sp_live/`. The Firebase rooms,
+voice tests and provider scripts now cover everything they demonstrated. Health
+stays at `/health`; provider checks stay in `scripts/`.
+
+## 2026-12-09 — Phase 6 integrations
+
+- **Calendar API directly, not a connector.** Service-account impersonation (no
+  key file) writing only to a dedicated calendar the user shared. No attendees,
+  because inviting people needs domain-wide delegation and explicit consent.
+- **Outbox with stable event ID.** The action ID is the Calendar event ID, so a
+  retry after an ambiguous failure looks the event up and never duplicates. The
+  claim rechecks approval and revision; the external call runs outside the
+  Firestore transaction. Confirming the preview is the account holder's consent,
+  so the Phase 5 `ready` state became `queued` (no separate execute click).
+- **Fail closed on screening, fall back on research.** A Model Armor match or
+  outage blocks persistence and external transfer. Downstream text is screened
+  field by field, not as one JSON document: the detector missed an injected
+  package name inside JSON or a longer line but caught it alone. It is still a
+  heuristic, so no retrieved text can trigger a vote, approval or action. A Flash or grounding error
+  instead falls back to the labelled sample inventory, because the sample is
+  trusted, fixed data and keeps the demo working.
+- **Two Flash calls.** Grounding with a response schema, or with JSON asked for
+  in the prompt, returned no source links, so extraction is a second, tool-free
+  call.
+- **Timeouts.** The Flash endpoint stalls at random, so each call has a 25 s
+  deadline and up to 3 attempts (retrying 408/429/499/5xx and network timeouts;
+  generation is read-only, so retries are safe). Both calls use low thinking.
+  Research and action deadline 240 s.
+  `RESEARCH_DELAY_SECONDS` default is now 0; tests still set 45.
+
+## 2026-12-11 — Phase 7 deployment on Cloud Run
+
+- **Worker pool for the voice worker.** The LiveKit worker makes only outbound
+  connections and serves no HTTP, which is what Cloud Run worker pools are for.
+  LiveKit Cloud agent hosting was rejected: it would need a Google
+  service-account key file stored outside Google Cloud.
+- **One service for frontend and API.** FastAPI serves the built frontend, so the
+  browser talks to one origin and no CORS policy exists.
+- **CPU always allocated, max 1 instance.** Research and calendar jobs run in
+  background threads after the HTTP response, so CPU must not be throttled. One
+  instance matches the single-worker MVP; Firestore transactions still guard
+  every state change. An instance stopped mid-job behaves like a crash (job
+  expires at its deadline; calendar retry reconciles first).
+- **Least privilege, keyless.** Separate service accounts for API and worker;
+  only the API can impersonate the calendar account. Secrets in Secret Manager.
+- **Uptime on demand.** Min 0 API instances and the worker off between sessions;
+  `always-on` keeps one of each for the evaluation period.
+- **Telemetry as JSON log lines** (Cloud Logging), not a metrics backend: IDs,
+  states, counts and timings only, no transcripts, board text or prompts.
+
+## 2026-12-11 — UI revamp: pages, dock and AI pet
+
+- **References.** Moonlitt (Apple Design Award 2026, Interaction) for a single 3D
+  hero and floating glass controls; Partiful (Google Play Best App 2024) for one
+  obvious action per screen, avatar faces and vote chips; grug (Apple Design Award
+  2026, Delight and Fun) for one bold colour per page and a character with
+  personality.
+- **Three pages instead of stacked form sections.** Lobby; Room (dark; the decision
+  board is the hero, shown only after joining voice, at the user's request); Plan
+  (yellow bento with draft proposals, research, options, approvals and calendar).
+  The voice dock stays mounted across Room and Plan, so switching never drops audio.
+- **Fewer controls.** One voice button (Join / Leave). The pet Pip is the AI
+  switch: waking it (consent on) while in voice brings the AI in. The dock has
+  **Ask AI to join** (opens your turn; it also brings the AI in if absent, then
+  opens the turn when it arrives), **Ask AI** (sends your turn) and **×** (Stop AI).
+  While AI replies, the first button becomes **Interrupt AI**.
+- **Restarting the AI reliably.** A rejoining AI keeps the identity `samepage-ai`,
+  and LiveKit can redeliver the previous session's control RPCs to it (a replayed
+  "stop" shut the fresh AI down). Each RPC now carries `to` (the AI participant's
+  sid) and the worker rejects any other. The start endpoint also replaces a
+  dispatch that has had no job for 10 s instead of treating it as pending forever.
+  The web app and worker must be deployed together: an old worker rejects `to`.
+- **Consent as a pet.** "Pip" wraps the real consent checkbox (same accessible name),
+  sleeps when consent is off and mirrors AI listening, thinking and speaking.
+- **3D and motion.** React Three Fiber globe (lazy-loaded chunk) with orbiting
+  destination moons (decorative, not geographic: there is no geocoding), voice orbs
+  and a budget ring. Motion handles the springs, tab slide and confetti. Reduced
+  motion and no-WebGL fall back to a CSS gradient. WebGL is off under browser
+  automation so e2e audio timing does not compete with a software renderer.
+- **Accessible names kept** (buttons, labels, statuses, articles), so specs changed
+  only where the flow changed: Plan tab, People popover, rejoining voice after a reload.
+
+## 2026-12-12 — Always-on Pip (reverses two earlier rules)
+
+- **What changed.** The button-driven AI (Ask AI to join / Ask AI / Interrupt / Stop)
+  is gone. The host turns Pip on once for the room. Pip transcribes everyone who
+  opted in, keeps meeting notes, and answers when someone says “Hey Pip, …” (or ends
+  with “…, Pip?”). “Pip, stop” or the **Stop Pip** button hushes it.
+- **Reversed rules.** Phase 0 said human-to-human audio never goes to a model; Phase 3
+  said no transcript is persisted. Both are reversed, deliberately, at the user's
+  request, behind the consent rules below.
+- **Consent.** Pip on/off is host-only (`POST /rooms/{id}/pip`). Each person must opt
+  in (“Let Pip hear me”); anyone who doesn't is never transcribed and shows as “not
+  heard”. The worker gate `should_transcribe` = Pip on ∧ active member ∧ consent ∧
+  mic live. Audio frames fail closed 3 s after the last gate check (the room is
+  re-read every 2 s). The host turning Pip on opts the host in.
+- **Pipeline.** One worker job per room. Each opted-in mic gets its own Google
+  Chirp 3 stream (`location=us`), so every line is attributed by identity, never
+  guessed. Lines go to Firestore `rooms/{id}/lines`. Answers are a cascade (Gemini
+  text with manual tool calls → Google TTS on a published “Pip” track), not Gemini
+  Live: each answer then carries the whole meeting context (title, agenda, who is
+  heard, board, merged summary, last 10 minutes) and every cited line keeps its
+  speaker. Summaries every 5 minutes of speech are merged into `notes.summary`.
+- **Board.** Pip *suggests* entries from ordinary first-person talk (“I'd love Goa”);
+  only the speaker sees the offer and confirms it. “Hey Pip, record Goa as my
+  preference” writes directly, as the asker, while that answer is current.
+- **Dispatch.** The switch does not dispatch: the LiveKit room exists only once
+  someone is in voice (dispatching earlier fails with `not_found`). Browsers in
+  voice call `/agent` while Pip is on but absent, retrying every 20 s; the server
+  dedupes dispatches. Pip leaves an empty call after 60 s.
+- **Retention.** Lines and summaries carry `expire_at` (+30 days) for a Firestore TTL
+  policy. The host can delete all notes; anyone can delete their own lines, which
+  also removes Pip answers to them or citing them and marks overlapping summaries
+  stale for rebuild.
+- **Cost.** `usage.py` meters STT seconds, Gemini tokens (answers, summaries,
+  suggestions, look-ups, research), TTS characters, Model Armor calls and voice
+  minutes per room; prices come only from `PRICES_JSON` (each with a source URL),
+  and unpriced units are listed, never shown as $0. STT streams run while an
+  opted-in mic is unmuted (`shortcut:` no voice-activity gating; add it if STT cost
+  matters). The billing export and LiveKit dashboard remain the source of truth.
+- **Risks.** People sharing a physical room without headphones cause duplicate or
+  misattributed lines (identical text from two speakers within 2 s is dropped).
+  STT can mishear “Pip” (phrase boost on “Pip”/“Hey Pip”). Speech-borne prompt
+  injection can only write the asker's own board entries; questions and answers are
+  screened by Model Armor. Logs and telemetry carry counts and latencies, never
+  speech. Capacity: 12 members per room; one worker instance and the project's STT
+  concurrent-stream quota are not load-tested.
+- **Measured on the first live runs (2026-12-12, local worker).**
+  - Gemini on the `global` endpoint (the only one serving these models; regional
+    endpoints return 404): 3.8 Flash took 1.3–6 s on about half of calls and ~20 s
+    or a 504 on the rest. Flash-Lite (`gemini-3.5-flash-lite`) answered with tool
+    calls in 0.8–3.6 s and grounded look-ups in about 3 s, and handled the
+    "fifty or sixty, not decided" case by asking. Pip now defaults to Flash-Lite
+    (`GEMINI_PIP_MODEL` overrides). Answer calls are also hedged: a backup request
+    starts at 4 s and 8 s, the first reply wins, and every lane is metered.
+  - Google TTS: Chirp 3 HD voices reject raw PCM for one-shot synthesis and need the
+    voice's language (en-IN), so Pip uses LINEAR16; first audio chunk ~1.5 s.
+  - Chirp 3 (en-IN, `us`): without the "Pip"/"Hey Pip" phrase boost, "Hey Pip"
+    came back as "Hip Hip", so the boost stays; with synthetic speech it can bend
+    nearby words (one clip's "go to Goa" became "go together"; reworded fixture).
+  - Speech-to-Text quota: 211 concurrent streaming sessions per project on the US
+    endpoint, about 17 full 12-person rooms at once.
+  - A failed STT stream now restarts with backoff (1 s doubling to 30 s) instead of
+    leaving that person unheard until they rejoin.
+
+## 2026-12-12 — Action gateway, vendor enquiries and private check-ins
+
+Phase 1 review asked for action-oriented agents, concrete tool schemas and
+explicit member-approval gates. Decisions:
+
+- **One gateway table, enforced in code.** `gateway.py` names each model tool and
+  human action with caller, gate and effect. Only two actions have an external
+  effect (`confirm_action`, `send_enquiry`); both need every frozen voter's
+  approval of the exact current revision and then the owner's confirmation, and
+  neither is a model tool (tested).
+- **Enquiries reuse the outbox pattern, not the single calendar slot.** A separate
+  `enquiries` list (last 10) with its own revision and frozen voters. Unsent
+  enquiries are superseded lazily: they read as superseded whenever the approved
+  proposal they came from is no longer current, so planning needs no hook.
+- **Model drafts words, code owns facts.** Gemini returns subject, intro and
+  questions only; the facts block is rendered from the proposal. Model or
+  screening failure falls back to a template with the same facts.
+- **The recipient is part of what is approved.** The owner types the vendor
+  address; editing it, or anything else, clears every vote. Scraped addresses are
+  never emailed. One recipient, no CC/BCC, newline-free headers, 5 sends a day.
+- **Idempotent Gmail send.** Gmail takes no client ID, so the message carries a
+  stable Message-ID and a `[SP-…]` reference in the subject; the worker searches
+  Sent for either before sending. An ambiguous failure becomes
+  `reconciliation_required`. Not yet verified against a live mailbox.
+- **Vendor replies are untrusted input.** Screened as user input, stored as a
+  500-character snippet, shown as plain text, never passed to a tool-calling model.
+- **Private notes live in the room document.** Under `private.<uid>`, which
+  `public()` never emits; a subcollection would have added reads to every SSE tick
+  for no isolation gain (clients have no Firestore access). The group sees counts
+  only once two members have checked in, so one person's limit is not singled out.
+  Pip's room context is built from `public()` and cannot see them (tested).
+- **Stale notes above.** The Phase 3 notes on `gemini_turn.py` and the old `ready`
+  state describe code that has since been removed.
+
+
+## 2026-12-13 — Conversational Pip, live info, ranked choices
+
+Feedback from the first full manual run of `VOICE_CHECK_2.md`.
+
+- **Pip now knows the date.** Every answer, look-up, research and summary prompt
+  starts with today's date in `PIP_TIMEZONE` and the next six weekends, computed in
+  code (`integrations.today`). Without it Pip suggested weekends that had passed.
+  Probe 2026-12-13: "two good weekends in January" → 15–17 and 22–24 January 2027.
+- **Google Maps grounding** sits beside Google Search in `look_up` (Gemini 3.5
+  Flash-Lite on `global` supports both in one call). Measured 2.4–3.5 s. Maps sources
+  must be shown next to the answer, labelled "Google Maps" unaltered, and voice
+  products need a standing disclosure, so Notes shows sources under each Pip answer
+  and the line "Pip's answers may include Google Maps information."
+- **Travel sites by search, not APIs.** Look-ups and research prefer Thrillophilia,
+  Klook and Tripadvisor pages through Google Search grounding. Tripadvisor's Content
+  API forbids AI use without a signed agreement; Klook and Thrillophilia publish no
+  open API.
+- **No transport API.** Amadeus closed self-service API keys on 17 July 2026; IRCTC
+  and redBus offer partner programmes only. Pip gives fares and journey times as web
+  estimates, and both Pip's answer cards and the approved plan show search links
+  (Google Flights, a trains search, redBus with the date; formats checked 2026-12-13).
+  Live seats and fares need a commercial API (Duffel is self-serve) if wanted later.
+- **Conversational Pip (reverses wake-word-only).** "Hey Pip" and "Pip, stop" stay as
+  the fast path. Otherwise, after a 1 s pause in the talk, one Flash-Lite call
+  (`turns.decide`, structured output, 2.5 s timeout, measured 1.0–1.6 s) chooses
+  `answer` (someone is talking to Pip: its name anywhere, or a follow-up), `chime`
+  (a wrong fact or past date, an unanswered factual question, a decision worth
+  noting) or `none`. Code owns timing: lines under 3 words are skipped unless Pip
+  spoke in the last 20 s; interim speech restarts the pause; at most one unasked point
+  every 2 minutes; an unasked point gets no write tools, may reply PASS, and is dropped
+  if someone starts talking; 4+ words of someone's interim speech stop Pip. The host
+  can switch to "only after Hey Pip" (`pip.mode = "asked"`). Cost: one decision per
+  pause in the talk, metered as `turns`. Risk: without headphones Pip's own voice can
+  reach a mic and stop Pip mid-answer; headphones remain the rule.
+  Local run: wake-word answer first audio 6.1 s (with a look-up); a no-wake-word answer
+  6.4 s from the end of the line (pause + decision + answer).
+- **Ranked choices.** Each person keeps up to 3 places ranked 1st–3rd (add, reorder,
+  withdraw closes the gap; a 4th is refused) instead of one that each new place
+  replaced. A budget may be a range; the group cap is the top of the confirmed range,
+  which research, proposals, conflicts and enquiries use. Research lists first choices
+  first and ranks options that match higher-ranked places first.
+- **Any member edits vendor enquiry drafts**, the recipient included. This stays safe
+  because any edit clears every vote and re-freezes voters, and only the host sends.
+- **Notes layout.** Each Notes section folds (state kept per browser); the side column
+  no longer sticks, which cut off its top cards on short windows.

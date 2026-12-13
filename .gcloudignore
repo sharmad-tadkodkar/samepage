@@ -1,0 +1,28 @@
+# Upload context for Cloud Build. Only what the Dockerfile copies is needed.
+.git
+.gitignore
+.gcloudignore
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+sp_live/
+test_notebooks/
+docs/
+tests/
+scripts/
+frontend/node_modules/
+frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+frontend/tests/
+frontend/playwright.config.ts
+*.wav
+*.pcm
+# Uploaded on purpose: it holds only the public Firebase web config, which the
+# build bakes into the page.
+!frontend/.env.local

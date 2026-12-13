@@ -1,5 +1,3 @@
-import hashlib
-from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -124,57 +122,87 @@ def test_voice_board_checks_consent_and_generation_and_saves_provenance(state):
     )
 
 
-def test_withdraw_and_new_preference_keep_stable_id(client, state):
+def test_each_person_ranks_up_to_three_places(client, state):
     state["members"]["bob"] = rooms.member("bob", "Bob")
     url = "/api/v1/rooms/room-one/board"
-    create = {"action": "set_preference", "destination": "Goa"}
-    initial = client.post(url, json=create).json()["board"]["entries"][0]
-    withdraw = {"action": "withdraw", "entry_id": initial["id"], "revision": 1}
-    assert client.post(url, json=withdraw).json()["board"]["entries"] == []
-    updated = client.post(url, json=create | {"destination": "Kyoto"}).json()["board"][
+
+    def post(body, status=200):
+        response = client.post(url, json=body)
+        assert response.status_code == status, response.text
+        return response.json()
+
+    def places():
+        entries = post({"action": "set_preference", "destination": "Goa"})["board"]
+        mine = [e for e in entries["entries"] if e["kind"] == "preference"]
+        return [
+            (e["destination"], e["rank"]) for e in sorted(mine, key=lambda e: e["rank"])
+        ]
+
+    for place in ("Goa", "Kerala", "Manali"):
+        post({"action": "set_preference", "destination": place})
+    assert places() == [("Goa", 1), ("Kerala", 2), ("Manali", 3)]
+    assert places() == [("Goa", 1), ("Kerala", 2), ("Manali", 3)]  # repeat: no change
+    post({"action": "set_preference", "destination": "Ooty"}, 409)  # a fourth
+
+    entries = post({"action": "set_preference", "destination": "goa"})["board"][
         "entries"
-    ][0]
-    assert updated["id"] == initial["id"] and updated["revision"] == 3
-
-
-@pytest.fixture
-def state(monkeypatch):
-    data = {
-        "owner": "alice",
-        "template": "travel",
-        "revision": 1,
-        "invite_hash": hashlib.sha256(b"private-invite").hexdigest(),
-        "members": {"alice": rooms.member("alice", "Alice", "owner")},
-    }
-
-    class Doc:
-        id = "room-one"
-
-        def get(self, **kwargs):
-            return SimpleNamespace(to_dict=lambda: deepcopy(data))
-
-    doc = Doc()
-
-    class Tx:
-        def set(self, document, value):
-            data.clear()
-            data.update(value)
-
-    monkeypatch.setattr(rooms, "ref", lambda _: doc)
-    monkeypatch.setattr(
-        rooms,
-        "mutate",
-        lambda room, uid, action, body=None: rooms.change(Tx(), doc, uid, action, body),
+    ]
+    ids = {e["destination"]: e for e in entries}
+    manali = ids["Manali"]
+    post(
+        {
+            "action": "withdraw",
+            "entry_id": ids["Kerala"]["id"],
+            "revision": ids["Kerala"]["revision"],
+        }
     )
-    yield data
+    assert places() == [("Goa", 1), ("Manali", 2)]  # the gap closes
+    post({"action": "set_preference", "destination": "Kerala", "rank": 1})
+    assert places() == [("Kerala", 1), ("Goa", 2), ("Manali", 3)]
+
+    entries = post({"action": "set_preference", "destination": "Goa"})["board"][
+        "entries"
+    ]
+    order = [e["id"] for e in sorted(entries, key=lambda e: -e["rank"])]
+    post({"action": "rank_preferences", "ids": order})
+    assert places() == [("Manali", 1), ("Goa", 2), ("Kerala", 3)]
+    post({"action": "rank_preferences", "ids": order[:2]}, 409)  # must list them all
+    assert manali["id"] in order
 
 
-@pytest.fixture
-def client(state):
-    app.dependency_overrides[rooms.identity] = lambda: "bob"
-    with TestClient(app) as client:
-        yield client
-    app.dependency_overrides.clear()
+def test_budget_ranges_are_ordered_and_flag_proposals_over_the_top(client, state):
+    state["members"]["bob"] = rooms.member("bob", "Bob")
+    state["owner"] = "bob"  # the client acts as Bob; the owner confirms budgets
+    url = "/api/v1/rooms/room-one/board"
+    bad = {
+        "action": "suggest_budget",
+        "budget_per_person_inr": 60000,
+        "max_per_person_inr": 40000,
+    }
+    assert client.post(url, json=bad).status_code == 422
+    budget = client.post(
+        url, json=bad | {"budget_per_person_inr": 40000, "max_per_person_inr": 60000}
+    ).json()["board"]["entries"][0]
+    assert (budget["budget_per_person_inr"], budget["max_per_person_inr"]) == (
+        40000,
+        60000,
+    )
+    confirm = {
+        "action": "confirm_budget",
+        "entry_id": budget["id"],
+        "revision": budget["revision"],
+    }
+    client.post(url, json=confirm)
+    for title, cost in (("Inside the range", 55000), ("Over the top", 65000)):
+        board = client.post(
+            url,
+            json={
+                "action": "add_proposal",
+                "title": title,
+                "cost_per_person_inr": cost,
+            },
+        ).json()["board"]
+    assert [c["over_by_inr"] for c in board["conflicts"]] == [5000]
 
 
 def test_nonmember_cannot_read_write_or_subscribe(client):

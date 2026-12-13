@@ -5,25 +5,46 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 Money = Annotated[int, Field(strict=True, gt=0, le=10_000_000)]
 Label = Annotated[str, Field(min_length=1, max_length=80)]
 Revision = Annotated[int, Field(strict=True, ge=1)]
+Rank = Annotated[int, Field(strict=True, ge=1, le=3)]
+EntryId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+CHOICES = 3  # places each person may rank
 
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class Range:
+    """A budget is one amount or a range up to max_per_person_inr."""
+
+    @model_validator(mode="after")
+    def ordered(self):
+        top = self.max_per_person_inr
+        if top is not None and top < self.budget_per_person_inr:
+            raise ValueError("The upper amount must be at least the lower amount.")
+        return self
+
+
 class SetPreference(Input):
     action: Literal["set_preference"] = "set_preference"
     destination: Label
+    rank: Rank | None = None  # None: after the person's other choices
 
 
-class SuggestBudget(Input):
+class SuggestBudget(Range, Input):
     action: Literal["suggest_budget"] = "suggest_budget"
     budget_per_person_inr: Money
+    max_per_person_inr: Money | None = None
+
+
+class RankPreferences(Input):
+    action: Literal["rank_preferences"]
+    ids: Annotated[list[EntryId], Field(min_length=1, max_length=CHOICES)]
 
 
 class AddProposal(Input):
@@ -33,7 +54,7 @@ class AddProposal(Input):
 
 
 class Existing(Input):
-    entry_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    entry_id: EntryId
     revision: Revision
 
 
@@ -42,9 +63,10 @@ class CorrectPreference(Existing):
     destination: Label
 
 
-class CorrectBudget(Existing):
+class CorrectBudget(Range, Existing):
     action: Literal["correct_budget"]
     budget_per_person_inr: Money
+    max_per_person_inr: Money | None = None
 
 
 class ConfirmBudget(Existing):
@@ -58,6 +80,7 @@ class Withdraw(Existing):
 BoardAction = Annotated[
     SetPreference
     | SuggestBudget
+    | RankPreferences
     | AddProposal
     | CorrectPreference
     | CorrectBudget
@@ -87,12 +110,19 @@ class Preference(Entry):
     kind: Literal["preference"] = "preference"
     destination: Label
     status: Literal["personal", "withdrawn"] = "personal"
+    rank: int = 1  # 1 = first choice; entries saved before ranking read as 1
 
 
 class Constraint(Entry):
     kind: Literal["constraint"] = "constraint"
     budget_per_person_inr: Money
+    max_per_person_inr: Money | None = None
     status: Literal["pending", "confirmed", "withdrawn"] = "pending"
+
+    @property
+    def cap(self) -> int:
+        """The most anyone agreed to pay: the top of a range, else the amount."""
+        return self.max_per_person_inr or self.budget_per_person_inr
 
 
 class Proposal(Entry):
@@ -124,12 +154,10 @@ def snapshot(raw: dict | None) -> dict:
         {
             "proposal_id": e.id,
             "constraint_id": budget.id,
-            "over_by_inr": e.cost_per_person_inr - budget.budget_per_person_inr,
+            "over_by_inr": e.cost_per_person_inr - budget.cap,
         }
         for e in entries
-        if budget
-        and isinstance(e, Proposal)
-        and e.cost_per_person_inr > budget.budget_per_person_inr
+        if budget and isinstance(e, Proposal) and e.cost_per_person_inr > budget.cap
     ]
     latest = {event.entry_id: event for event in board.events}
     return {
@@ -168,8 +196,11 @@ def apply(
         new: bool = False,
     ):
         if new:
-            if len(board.entries) >= 48:
-                raise HTTPException(409, "This room has reached its board limit.")
+            if len(board.entries) >= 48:  # drop the oldest withdrawn entry first
+                gone = next((e for e in board.entries if e.status == "withdrawn"), None)
+                if gone is None:
+                    raise HTTPException(409, "This room has reached its board limit.")
+                board.entries.remove(gone)
             board.entries.append(entry)
         else:
             entry.revision += 1
@@ -183,28 +214,49 @@ def apply(
         )
         board.events.append(entry.last_change)
 
-    if isinstance(action, SetPreference):
-        existing = next(
+    def choices() -> list[Preference]:
+        return sorted(
             (
                 e
                 for e in board.entries
-                if isinstance(e, Preference) and e.participant_id == uid
+                if isinstance(e, Preference)
+                and e.participant_id == uid
+                and e.status == "personal"
             ),
-            None,
+            key=lambda e: e.rank,
         )
-        if existing is None:
-            save(
-                Preference(
-                    id=uuid4().hex, participant_id=uid, destination=action.destination
-                ),
-                action.action,
-                new=True,
+
+    def renumber(ordered: list[Preference], skip: Preference | None = None) -> None:
+        for n, e in enumerate(ordered, start=1):
+            if e.rank != n:
+                e.rank = n
+                if e is not skip:
+                    save(e, "rank_preferences")
+
+    if isinstance(action, SetPreference):
+        mine = choices()
+        if any(e.destination.casefold() == action.destination.casefold() for e in mine):
+            return  # already one of their choices
+        if len(mine) >= CHOICES:
+            raise HTTPException(
+                409, f"You already have {CHOICES} places; withdraw one first."
             )
-        elif (
-            existing.destination != action.destination or existing.status != "personal"
-        ):
-            existing.destination, existing.status = action.destination, "personal"
-            save(existing, action.action)
+        added = Preference(
+            id=uuid4().hex,
+            participant_id=uid,
+            destination=action.destination,
+            rank=len(mine) + 1,
+        )
+        save(added, action.action, new=True)
+        mine.insert((action.rank or len(mine) + 1) - 1, added)
+        renumber(mine, skip=added)
+    elif isinstance(action, RankPreferences):
+        mine = choices()
+        if len(set(action.ids)) != len(action.ids) or set(action.ids) != {
+            e.id for e in mine
+        }:
+            raise HTTPException(409, "Your places changed. Review them and try again.")
+        renumber(sorted(mine, key=lambda e: action.ids.index(e.id)))
     elif isinstance(action, SuggestBudget):
         pending = next(
             (
@@ -222,12 +274,17 @@ def apply(
                     id=uuid4().hex,
                     participant_id=uid,
                     budget_per_person_inr=action.budget_per_person_inr,
+                    max_per_person_inr=action.max_per_person_inr,
                 ),
                 action.action,
                 new=True,
             )
-        elif pending.budget_per_person_inr != action.budget_per_person_inr:
+        elif (pending.budget_per_person_inr, pending.max_per_person_inr) != (
+            action.budget_per_person_inr,
+            action.max_per_person_inr,
+        ):
             pending.budget_per_person_inr = action.budget_per_person_inr
+            pending.max_per_person_inr = action.max_per_person_inr
             save(pending, action.action)
     elif isinstance(action, AddProposal):
         save(
@@ -269,9 +326,10 @@ def apply(
                 return
             entry.destination = action.destination
         elif isinstance(action, CorrectBudget) and isinstance(entry, Constraint):
-            if entry.budget_per_person_inr == action.budget_per_person_inr:
+            new = (action.budget_per_person_inr, action.max_per_person_inr)
+            if (entry.budget_per_person_inr, entry.max_per_person_inr) == new:
                 return
-            entry.budget_per_person_inr = action.budget_per_person_inr
+            entry.budget_per_person_inr, entry.max_per_person_inr = new
         elif (
             isinstance(action, ConfirmBudget)
             and isinstance(entry, Constraint)
@@ -287,6 +345,8 @@ def apply(
         else:
             raise HTTPException(422, "That action does not apply to this entry.")
         save(entry, action.action)
+        if isinstance(action, Withdraw) and isinstance(entry, Preference):
+            renumber(choices())  # close the gap in the ranks
 
     if turn_active and not turn_active():
         raise HTTPException(409, "AI turn ended before the update.")

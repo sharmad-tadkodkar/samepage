@@ -22,7 +22,7 @@ SamePage is a multi-participant voice room with shared AI intelligence, not a co
 
 ### Non-goals for the initial build
 
-Production travel booking/payments; vendor negotiations; full Discord clone; video; shared-device biometric speaker identification; full simultaneous-speaker comprehension; multiple autonomous agents speaking at once; graph database; vector database; Kubernetes; microservices; custom SFU; separate STT/TTS services for the native-audio loop; fully autonomous consensus or spending.
+Production travel booking/payments; vendor negotiation (approved enquiry emails are in scope, replies are shown, never acted on); full Discord clone; video; shared-device biometric speaker identification; full simultaneous-speaker comprehension; multiple autonomous agents speaking at once; graph database; vector database; Kubernetes; microservices; custom SFU; separate STT/TTS services for the native-audio loop; fully autonomous consensus or spending.
 
 ## 2. Architecture and technology decisions
 

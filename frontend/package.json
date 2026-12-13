@@ -13,16 +13,22 @@
     "test": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "5.3.1",
+    "@react-three/drei": "10.7.9",
+    "@react-three/fiber": "9.8.2",
     "firebase": "13.4.0",
     "livekit-client": "2.25.0",
+    "motion": "15.0.2",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "three": "0.187.0"
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
     "@types/node": "26.6.11",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "6.3.1",
     "typescript": "7.0.2",
     "vite": "8.4.1"

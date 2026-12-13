@@ -1,9 +1,11 @@
-# SamePage — Phase 4 decision board
+# SamePage
 
-The current app has persistent travel rooms, Firebase anonymous identity,
-private invitations, participant presence, per-person AI consent, and LiveKit
-human voice, and a Gemini Live facilitator with a shared decision board. Phase 0 checks remain at
-`/diagnostics`; the older static wedding demo remains at the backend root.
+Persistent travel rooms with Firebase anonymous identity, private invitations,
+presence and per-person AI consent; LiveKit human voice; Pip, an always-on
+AI that transcribes people who opt in and answers “Hey Pip”; a shared decision board; versioned research, proposals and
+unanimous approval; and grounded web research, Model Armor screening and one real
+Google Calendar action, deployed on Cloud Run (Phases 0–7 of
+[the roadmap](ROADMAP.md)).
 
 ## Run the current app locally
 
@@ -38,34 +40,140 @@ these configured in ignored local files. Human voice needs no Gemini credentials
 or AI worker. Membership is verified before issuing a five-minute token scoped
 to that room, Firebase user ID, and microphone publishing.
 
-For the required separate-device test, follow [the voice checklist](docs/VOICE_CHECK.md).
-The link-based test needs one shared HTTPS instance, which has not been set up
-yet. Participants will open its invitation link on a computer or phone; they do
-not need local installations. A localhost link is not reachable from another
-device, and a plain HTTP LAN address cannot request microphone access.
-**The separate-device Phase 2 and Phase 3 checks are deferred until HTTPS hosting.**
+For the required separate-device test, follow [the voice checklist](docs/VOICE_CHECK.md)
+using the deployed HTTPS app below. Participants open its invitation link on a
+computer or phone; they need no local installation. A localhost link is not
+reachable from another device, and a plain HTTP LAN address cannot request
+microphone access.
 
-### Start the AI worker and use the board
+## Deployed app (Cloud Run)
 
-From a third terminal in the repository root, run the worker with the same LiveKit
-credentials and existing Vertex Gemini configuration used by FastAPI:
+One image, two Cloud Run resources in `us-central1`:
+
+- **`samepage` service:** the built frontend and the FastAPI API on one origin (no
+  CORS). Public URL; every API call still needs Firebase sign-in and room
+  membership. CPU stays allocated while an instance exists, because research and
+  calendar jobs run in background threads after the response. Max 1 instance.
+- **`samepage-worker` worker pool:** the LiveKit voice worker
+  (`python voice_agent.py start`). It makes only outbound connections, so it has
+  no URL. One instance serves the demo.
+
+Each runs as its own service account with only the roles it needs (Firestore,
+Vertex AI, Model Armor; the API can also check Firebase token revocation and
+impersonate the calendar account). The LiveKit key and secret are in Secret
+Manager; no service-account key files exist. Logs are JSON lines with IDs and
+timings only (see `telemetry.py`).
+
+```sh
+scripts/deploy.sh setup       # one-time: APIs, service accounts, roles, secrets, image repo
+scripts/deploy.sh build       # Cloud Build; tags the image with the git commit
+scripts/deploy.sh deploy      # deploy both and allow the URLs in Firebase sign-in
+scripts/deploy.sh worker-on   # start the voice worker before a session
+scripts/deploy.sh worker-off  # stop it afterwards (the AI cannot join while off)
+scripts/deploy.sh always-on   # evaluation period: 1 warm API instance + worker
+scripts/deploy.sh on-demand   # back to scale-to-zero, worker off
+scripts/deploy.sh status
+```
+
+Settings come from `.env`; `frontend/.env.local` (public Firebase web config) is
+baked into the page at build time. `deploy` uses `MIN_INSTANCES` (default 0) and
+`WORKER_INSTANCES` (default 1). Run the live browser tests against the deployment
+with `SAMEPAGE_BASE_URL=<service URL>`; the Phase 5 plan test stays local because
+it needs `RESEARCH_DELAY_SECONDS=45`.
+
+### Start Pip (the AI) and use the board
+
+Pip needs the Speech-to-Text and Text-to-Speech APIs enabled in the project. From a
+third terminal in the repository root, run the worker with the same LiveKit and
+Google configuration used by FastAPI:
 
 ```sh
 .venv/bin/python voice_agent.py dev --no-reload --log-level info
 ```
 
-1. Join voice, enable **Allow AI listening when available**, then choose **Start AI**.
-2. Choose **Talk to AI**. When the status says **AI listening**, say “Please record
-   Kyoto as my preferred destination,” or “Propose a budget of sixty thousand Indian
-   rupees per person.” Choose **Send turn**. Everyone sees the speaker and entry.
+1. The host taps the pet **Pip** (top-right) and confirms **Turn on Pip**. Everyone
+   else gets a prompt: **Let Pip hear me** or **Not now** (Pip also toggles this).
+   The chip **Pip on · hears N of M** shows who is heard; Pip joins once someone is
+   in voice. The decision board is the Room page hero and shows while you are in voice.
+2. Talk normally. Say “Hey Pip, record Kyoto as my preferred destination,” or “Hey
+   Pip, propose a budget of sixty thousand rupees per person.” Pip answers out loud
+   and writes as you. Ordinary talk like “I'd love Goa” becomes a **Pip heard you**
+   offer that only you see (**Add** / **Dismiss**).
 3. A preference is personal. A budget suggestion stays pending until the room owner
    chooses **Confirm as group budget**. Members can correct their own preferences and
    pending budgets. The owner can correct or withdraw the confirmed budget.
-4. Enter a name and estimated INR cost per person to add a draft proposal. The board
-   shows how far it exceeds the confirmed budget, if applicable.
-5. Use **Interrupt AI** to cut a reply or **Stop AI** to disconnect the facilitator.
-   Each new AI turn starts a fresh model conversation. The board persists across
-   refresh and reconnect. Suspected miscaptures can be corrected or withdrawn.
+4. On the **Plan** page, enter a name and estimated INR cost per person to add a draft
+   proposal. It shows how far it exceeds the confirmed budget, if applicable.
+5. **Notes** shows the transcript, Pip's answers with the lines they cite, the
+   meeting summary, **Delete my lines** and (host) **Delete all notes** and usage.
+   Notes auto-delete after 30 days. **Stop Pip** in the dock, or “Pip, stop”,
+   hushes an answer; the host tapping Pip turns it off for everyone.
+
+### Plan and approve (Phase 5)
+
+1. After the owner confirms a group budget, choose **Research options** on the
+   **Plan** page, or ask the AI to "find trip options". Research runs in the
+   background (see Phase 6 for its sources). `RESEARCH_DELAY_SECONDS` (default 0,
+   max 60) adds an extra delay.
+2. Changing the confirmed budget bumps the requirements version. A job still
+   running for the old version finishes as **Stale** and is never applied. The
+   current proposal is marked outdated. Preferences and draft entries stay as they are.
+3. A completed job creates a proposal revision with options inside the budget, the
+   over-budget exclusions, and the source label. The owner can propose a different
+   option, which creates a new revision and clears every earlier vote.
+4. Approval is unanimous among the members active when that revision was created.
+   Each member chooses **Approve** or **Reject** on the board; the AI cannot vote.
+5. Once approved, the owner picks a start date and chooses **Prepare calendar
+   preview**, then **Confirm and create event** (Phase 6).
+
+### Google integrations (Phase 6)
+
+- **Research.** With `GEMINI_RESEARCH_MODEL` set, a job asks Gemini Flash
+  (location `GEMINI_RESEARCH_LOCATION`, default `global`) with Google Search
+  grounding, then extracts structured options in a second call. Options are
+  labelled as **web price estimates, not availability or quotes**; the proposal
+  shows the model, up to five source links and Google's Search suggestions in a
+  sandboxed frame. A model or grounding error falls back to the labelled sample
+  inventory. Without the variable, research uses the sample inventory only.
+- **Screening.** Model Armor (`MODEL_ARMOR_TEMPLATE`) screens board text from the
+  browser and voice before it is saved, research results before they reach the
+  room, and the calendar payload before it is sent. Research and calendar text is
+  screened field by field (names, destinations, source titles, event title and
+  description), because injected text inside JSON or a longer line was missed. A
+  match blocks the write; an unreachable scanner also blocks it (fail closed).
+  Live audio is not screened.
+- **Calendar.** The backend impersonates `CALENDAR_SERVICE_ACCOUNT` (no key file)
+  and writes only to `CALENDAR_ID`, a dedicated calendar shared with that account
+  ("Make changes to events"). The preview shows the calendar, time zone, all-day
+  dates and "Attendees: none". Confirming creates an outbox record; a worker
+  rechecks approval and revision, then creates one all-day event with no
+  attendees and `sendUpdates=none`. The event ID is the action ID, so a retry
+  first looks the event up and never creates a duplicate. A lost response is
+  shown as **result unknown** and the owner retries.
+- **Vendor enquiries.** After the group approves an option, the host (or Pip, when
+  the host asks) drafts an enquiry email. Gemini writes only the wording; code adds
+  the facts (package, nights, group size, budget, anonymous group requirements).
+  The host adds the vendor's name and address; every member approves that exact
+  text and recipient (any edit clears all approvals), then the host sends it. A
+  worker sends one email through Gmail from `GMAIL_SENDER`, searching the Sent
+  folder first so a retry never sends twice. **Check replies** shows the vendor's
+  reply as screened plain text that no tool-calling model reads. Limits: one
+  recipient, no CC/BCC, 5 sends per room per day. Setup: create an OAuth client
+  (Desktop) in the project, mint a refresh token for the sender mailbox with the
+  `gmail.send` and `gmail.readonly` scopes (for example in the OAuth Playground
+  with your own client), and set `GMAIL_SENDER`, `GMAIL_CLIENT_ID`,
+  `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` in `.env`. Publish the OAuth
+  app to "In production", or the token expires after 7 days. Without these,
+  drafting and approval work and sending returns "not configured".
+- **Private check-in.** Each member can chat privately with Pip on the Plan page.
+  Pip proposes notes (budget ceiling, must-haves, comfort, concerns, dates) and
+  nothing is kept until the member taps Save, choosing Private or Anonymous.
+  Notes live in the room document but never leave the API. Once two or more
+  members have checked in, the group sees only counts ("above 1 member's private
+  limit") and anonymous requirements, which also go into vendor enquiries.
+- **Action gateway.** `gateway.py` lists every model tool and human action with
+  its caller, approval gate and effect; `tests/test_gateway.py` checks the list is
+  complete and that no model-callable tool has an external effect.
 
 ### Firebase prerequisites
 
@@ -99,9 +207,9 @@ See [Firebase web setup](https://firebase.google.com/docs/web/setup),
 
 ```sh
 python -m pytest -q
-python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py gemini_turn.py voice_agent.py scripts tests
-python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py gemini_turn.py voice_agent.py scripts tests
-python -m mypy room_api.py decision_board.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
+python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py scripts tests
+python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py scripts tests
+python -m mypy room_api.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
 cd frontend
 npm run build
 SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 VOICE_SOAK_SECONDS=300 npm test
@@ -129,22 +237,82 @@ voice-token membership/forged-identity rejection.
 No emulators were used for the passing live checks. Offline backend unit tests
 use isolated state doubles and are not labelled live-provider evidence.
 
-To include the real Gemini voice and board checks, run the worker and supply
-short synthetic WAV clips. On macOS, generate the fixtures with `say`:
+To include the real Pip and board checks, run the worker and supply short
+synthetic WAV clips. Chromium loops each clip, so each has 3 s of lead silence and a
+60 s tail. On macOS, generate the fixtures with `say`:
 
 ```sh
-mkdir -p /tmp/samepage-board-wav
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/alice.wav 'My personal preferred destination is Tokyo, Japan. Please record Tokyo as my preferred destination.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/bob.wav 'My personal preferred destination is Goa. Please record Goa as my preferred destination.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/budget.wav 'Please propose a budget of sixty thousand Indian rupees per person for this trip.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/ambiguous.wav 'Maybe fifty or sixty would work for the budget. I have not decided on the amount yet.'
-say --file-format=WAVE --data-format=LEI16@16000 -o /tmp/samepage-board-wav/question.wav 'Please suggest three places for a relaxing weekend trip and briefly explain why each is interesting.'
+# Rishi (en_IN, a macOS system voice) is recognised far better than the default voice
+mkdir -p /tmp/samepage-board-wav && cd /tmp/samepage-board-wav
+clip() { say -v Rishi --file-format=WAVE --data-format=LEI16@16000 -o "$1.wav" "[[slnc 3000]] $2"; }
+clip alice 'Hey Pip, please record Tokyo, Japan as my preferred destination.'
+clip bob 'Hey Pip, please record Goa as my preferred destination.'
+clip budget 'Hey Pip, please propose a budget of sixty thousand Indian rupees per person for this trip.'
+clip ambiguous 'Hey Pip, maybe fifty or sixty would work for the budget. I have not decided on the amount yet.'
+clip correction 'Hey Pip, please change my budget suggestion to fifty thousand Indian rupees per person for this trip.'
+clip question 'Hey Pip, which month is best for a beach trip to Goa?'
+clip goa 'Honestly, I would really love a trip to Goa this time.'
+clip carol 'This is Carol. I am talking but I have not let Pip hear me.'
+clip nowake 'So what do you think, Pip, is January too hot for a beach trip to Goa?'
+# say drops trailing silence; pad each clip with 60 s of it
+python3 -c 'import glob, wave
+for f in glob.glob("*.wav"):
+    w = wave.open(f); p, d = w.getparams(), w.readframes(w.getnframes()); w.close()
+    w = wave.open(f, "wb"); w.setparams(p); w.writeframes(d + bytes(p.sampwidth * p.framerate * 60)); w.close()'
+cd -
 cd frontend
-SAMEPAGE_API_PORT=8770 LIVEKIT_SMOKE=1 ROOMS_SMOKE=1 VOICE_SMOKE=1 AGENT_SMOKE=1 AGENT_TEST_WAV=/tmp/samepage-board-wav/question.wav BOARD_SMOKE=1 BOARD_TEST_WAV_DIR=/tmp/samepage-board-wav npm test
+SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 PIP_SMOKE=1 BOARD_SMOKE=1 PLAN_SMOKE=1 BOARD_TEST_WAV_DIR=/tmp/samepage-board-wav npm test
+```
+
+`PLAN_SMOKE` needs the backend started with `RESEARCH_DELAY_SECONDS=45`, so the
+spoken budget correction lands while the first research job is still running.
+With Phase 6 configured it also creates **one real all-day event** (no attendees)
+on the demo calendar per run.
+The Playwright-launched Chromium needs macOS microphone permission for the app
+running the tests, even with the fake microphone.
+
+#### Pip load check (12 speakers)
+
+`frontend/tests/load.live.spec.ts` fills one room with 12 opted-in participants,
+each in its own Chromium with its own clip, all speaking at once. It checks that the
+host chip reads "Pip on · hears 12 of 12", that every line reaches Notes under the
+right name, that the wake question gets an answer card, and that Pip leaves when
+turned off. It runs 12 Speech-to-Text streams at once, so it costs money; it is
+skipped unless `LOAD_SMOKE` is set. Make the clips with `clip()` and the padding step
+above. The file names are the display names, and `asha` is the wake question:
+
+```sh
+clip asha 'Hey Pip, which month is best for a beach trip to Goa?'
+clip bilal 'I would like to see the old forts of Jaipur.'
+clip chitra 'The Kerala backwaters on a houseboat sound lovely.'
+clip dev 'Let us go trekking in the hills of Manali.'
+clip esha 'I want to eat street food in Delhi.'
+clip farhan 'Can we visit the tea gardens of Darjeeling?'
+clip gauri 'Scuba diving in the Andaman Islands would be amazing.'
+clip hari 'I prefer a quiet weekend in Pondicherry.'
+clip indu 'Let us watch the sunrise at the beach in the morning.'
+clip rohan 'I would love to ride a camel in the desert.'
+clip kavya 'I can only travel in the month of December.'
+clip leela 'Please make sure the hotel has a swimming pool.'
+```
+
+```sh
+cd frontend
+SAMEPAGE_BASE_URL=https://samepage-352001352273.us-central1.run.app LOAD_SMOKE=1 BOARD_TEST_WAV_DIR=<dir> npx playwright test load
 ```
 
 The board check uses three clear inputs and an ambiguous fourth, plus owner
 confirmation, correction, an over-budget draft, and persistence after refresh.
+
+### Feature notebooks
+
+`test_notebooks/` holds four Jupyter notebooks for inspecting features by hand:
+grounded research (latency and answer quality), the planning state machine,
+Model Armor screening, and the calendar outbox. Run them with
+`.venv/bin/jupyter lab test_notebooks/`. Notebook 2 is fully offline; the others
+call Gemini, Model Armor or Calendar as each says at the top. Mocks are labelled,
+rooms are in memory (no Firestore), and only the opt-in last cell of notebook 4
+creates a real calendar event.
 
 ### Boundaries and limitations
 
@@ -170,188 +338,70 @@ confirmation, correction, an over-budget draft, and persistence after refresh.
   identity is supported; joining another tab can disconnect the first.
 - Browser echo cancellation/noise suppression are requested where supported;
   physical-device quality, mobile browsers and real network outages remain manual
-  checks. AI uses only explicitly selected, consented native audio turns. Recording,
-  persistent transcripts, and video are disabled.
-- The legacy `/api/rooms` routes and static demo are separate in-memory local demo
-  functionality; they cannot access new Firestore rooms. Keep the server bound to
-  loopback. Public deployment, rate limits and durable account recovery belong
-  to later work.
+  checks. With Pip on, opted-in speech is transcribed and stored
+  for 30 days (see Notes); audio is never recorded, and video is disabled.
+- Locally, keep the server bound to loopback. The deployed app is public but has
+  no rate limits, abuse protection or durable account recovery (anonymous
+  sign-in only); keep the URL to the demo group.
+- Model Armor uses the template's basic Sensitive Data Protection set. Probes
+  blocked a synthetic card number and a GCP API key but **not** synthetic US SSN,
+  Aadhaar or PAN numbers; covering those needs an advanced SDP inspect template.
+  Screening is text-only and downstream: participants and Pip's speech-to-text
+  still hear everything said. Each board write waits for one Model Armor call (about 0.4 s);
+  field-by-field research screening adds about 1–3 s per run.
+- The injection detector is a heuristic: in probes, 2 of 6 injected package names
+  passed even when screened alone. Retrieved text still cannot vote, approve or
+  create an event; those need the owner and every voter.
+- Web research takes about 7–15 seconds when the Gemini endpoint answers
+  promptly. The endpoint stalls at random (a trivial prompt took 4–53 s), so each
+  Flash call is cut at 25 seconds and retried up to twice; a run with one stall
+  measured 37–56 seconds. A run that fails all retries, or returns no grounded
+  sources, falls back to the labelled sample inventory. Prices are
+  model-extracted estimates from search results, not quotes or availability.
+- Research and calendar workers run in the backend process. A crash mid-call
+  leaves a job or action running until its 240-second deadline; a calendar retry
+  then looks the event up before creating it. On Cloud Run the service keeps CPU
+  allocated while an instance exists; an instance shut down mid-job (scale-in or
+  a new revision) has the same effect as a crash. A durable queue is not built.
+  Voice-started research runs in the worker pool process instead.
 
 The separate-device acceptance checks are tracked in [VOICE_CHECK.md](docs/VOICE_CHECK.md).
 
----
+## Layout
 
-# Phase 0 foundation (retained reference)
+- `app.py`: FastAPI app, `GET /health` (process liveness only), and the built
+  frontend when `frontend/dist` exists (the deployed image).
+- `telemetry.py`: JSON log events (IDs, states, timings; no content).
+- `Dockerfile`, `.gcloudignore`, `scripts/deploy.sh`: Cloud Run image and deployment.
+- `room_api.py`: authenticated rooms, voice tokens, board and plan endpoints, SSE.
+- `decision_board.py`, `planning.py`: board rules; research jobs, proposals,
+  approvals and the calendar outbox. All writes run in the room's Firestore
+  transaction; external calls run outside it.
+- `integrations.py`: Model Armor screening, grounded Flash research and the
+  impersonated Calendar client.
+- `agent_control.py`, `voice_agent.py`: Pip switch, dispatch, worker lease and the
+  per-person transcription worker behind the consent gate.
+- `pip_agent.py`, `wake.py`, `memory.py`, `suggestions.py`: Pip's answers and tools,
+  wake phrase, meeting context and summaries, and “Pip heard you” board offers.
+- `transcript.py`, `usage.py`: notes storage, deletion and endpoints; cost metering.
+- `config.py`, `scripts/`: provider configuration and diagnostic CLIs.
+- `frontend/`: React/TypeScript/Vite app and Playwright tests.
+- `test_notebooks/`: hand-run feature notebooks and their in-memory room helper.
 
-Phase 0 adds a runnable React/TypeScript/Vite diagnostic page, a FastAPI health
-endpoint, and standalone provider smoke checks. **LiveKit browser connectivity and Gemini native audio/tool connectivity are
-verified.** The local Google project is `samepage-516809` (display name `samepage`).
-No later phase is implemented by this pass. See [progress](docs/PROGRESS.md),
-[decisions](docs/DECISIONS.md), and the supplied [roadmap](ROADMAP.md).
+Python dependencies are pinned in `requirements*.txt` (inputs in `requirements*.in`;
+refresh with `uv pip compile`). Frontend versions are exact, with `package-lock.json`.
 
-## Existing architecture and scope
-
-- `app.py`: existing FastAPI control API and in-memory two-person demo; now also
-  exposes `GET /health`. Existing five-minute, room/identity-scoped LiveKit tokens
-  are reused for the spike. Health means the local process works, not that a
-  provider is ready.
-- `frontend/`: new React/TypeScript/Vite connection check. Uses the existing room,
-  join and voice-token endpoints; it adds no room dashboard or microphone UI.
-- `web/`: preserved static wedding board, still served at the backend root.
-  [Historical setup/demo notes](docs/LEGACY_DEMO.md) describe its limitations.
-- `sp_live/`: unchanged generic LiveKit Agents starter with separate dependencies.
-  It uses a transcription/LLM/TTS pipeline and is **not** a proven SamePage Gemini
-  integration. Do not run it for Phase 0.
-- `config.py`, `scripts/`: backend configuration validation, native-audio probe,
-  and read-only Google prerequisite checks. No database, media bridge, room agent,
-  deployment, auth migration, or downstream planning/security tools are added.
-
-LiveKit remains the media plane, Gemini the model plane, and FastAPI the control
-plane. Provider secrets never belong in frontend environment variables.
-
-## Local setup
-
-Requires Python 3.11+ and Node 22.12+ on macOS/Linux. This pass was tested on
-macOS arm64, Python 3.14.6 and Node 26.4.0. Windows and other Python versions have
-not been exercised. Run backend commands from the repository root.
+## Provider diagnostics
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements-dev.txt
-cp -n .env.example .env
-python -m uvicorn app:app --host 127.0.0.1 --port 8000 --env-file .env
-```
-
-In a second terminal:
-
-```sh
-cd frontend
-npm ci
-npm run dev
-```
-
-Open http://127.0.0.1:5173. The page should show **Backend healthy**.
-`curl http://127.0.0.1:8000/health` returns `{"status":"ok"}`. The old static demo
-remains at http://127.0.0.1:8000.
-
-If port 8000 is occupied, start uvicorn with `--port 8769` and run the frontend
-with `SAMEPAGE_API_PORT=8769 npm run dev`. Apply the same environment variable to
-frontend tests. Vite proxies `/health` and `/api` to the loopback backend, so no
-permissive CORS configuration is needed. Keep this unauthenticated legacy demo
-bound to loopback; it is not a production authorization system.
-
-### LiveKit browser check
-
-Put the project's `LIVEKIT_URL` (`wss://...`), `LIVEKIT_API_KEY`, and actual
-`LIVEKIT_API_SECRET` in the backend `.env`, then restart uvicorn. A room access JWT
-is **not** the API secret. The example file intentionally contains no credentials.
-An existing local file can be selected explicitly with uvicorn's `--env-file`;
-this pass used `sp_live/.env.local`, without copying or changing it.
-
-Click **Test LiveKit connection**. Success displays **LiveKit connected —
-microphone off**. Disconnect and reconnect. This verifies a real browser's
-room-scoped token and media connection, not human audio or AI. No microphone,
-camera, recording, or agent dispatch is requested. Restart the backend to clear
-its temporary in-memory smoke room.
-
-### Gemini native-audio check
-
-Default configuration selects Vertex AI, `gemini-3.8-live`, and `us-central1`,
-using the official documented provider path. Set `GOOGLE_CLOUD_PROJECT` to your
-project (`samepage-516809` for the current local setup). The ignored `.env`, active
-gcloud project, and ADC quota project now select it. `CLOUD_RUN_REGION=us-central1` records the intended control-service region;
-Phase 0 does not deploy anything. Configure ADC if needed:
-
-```sh
-gcloud auth application-default login
-python -m scripts.check_google
-python -m scripts.smoke_gemini
-```
-
-The Google check reads billing, enabled Vertex/Cloud Run APIs, and a limited set
-of project IAM permissions. It does not enable services, change IAM, attach a
-billing account, or verify service-account impersonation/build/deployment rights.
-ADC and the gcloud CLI login can be different principals.
-
-The native-audio check sends one synthetic text prompt, requests AUDIO, handles
-only the no-argument `phase_zero_ping` tool, counts received PCM bytes, and closes
-the session within a 45-second probe timeout. It discards audio and does not log
-model content, tokens, or provider error text. It does not prove microphone input,
-playback, the LiveKit Google plugin, interruption, or participant attribution.
-Success requires real PCM bytes and a tool call; audio without a tool is `partial`.
-Exit codes: 0 = successful check (or explicitly requested mock), 1 = provider or
-partial failure, 2 = configuration error. Inspect the JSON `status` as well.
-
-For Gemini Developer API instead, set `GEMINI_PROVIDER=gemini`, `GOOGLE_API_KEY`,
-and a model documented for that API. That route has not been tested here.
-`--env-file path` selects another backend env file; exported variables take
-precedence. The preferred eventual room integration is LiveKit's supported Google
-realtime plugin; the Gen AI SDK is only a standalone diagnostic in Phase 0.
-
-### No-provider development / mock path
-
-Leave LiveKit fields blank. The frontend and health endpoint still work, and
-attempting a connection produces a clear configuration error. No credentials
-are needed for the preserved board. For the explicit mocked Gemini result:
-
-```sh
+python -m scripts.check_google      # read-only billing, API and IAM checks
+python -m scripts.smoke_gemini      # one native-audio turn plus a harmless tool call
 python -m scripts.smoke_gemini --mock
 ```
 
-It returns `status: mocked`, zero audio/tool counts, and `live_verified: false`.
-It makes no provider calls and never counts as AI integration evidence.
-
-## Validation
-
-```sh
-python -m pytest -q
-python -m ruff check app.py config.py scripts tests
-python -m ruff format --check app.py config.py scripts tests
-python -m mypy config.py scripts/smoke_gemini.py scripts/check_google.py --ignore-missing-imports
-cd frontend
-npm run build
-npx playwright install chromium
-npm test
-```
-
-`npm run build` includes strict TypeScript checking. Ordinary browser tests start
-local servers if needed; the live-provider test is skipped by default. They cover
-the real local health check plus simulated unavailable/configuration-error states.
-Traces, video, and screenshots are disabled to avoid retaining tokens.
-
-For the opt-in live check, first start the backend with your LiveKit env file:
-
-```sh
-# from frontend/, with the credentialed backend already running
-LIVEKIT_SMOKE=1 npm test
-# use SAMEPAGE_API_PORT=8769 too if the backend uses that port
-```
-
-The original board regression can also run from the repository root:
-
-```sh
-python -m playwright install chromium
-SAMEPAGE_URL=http://127.0.0.1:8000 python tests/browser_smoke.py
-```
-
-Set `CHROMIUM` to an installed Chromium executable if needed. This checks two
-isolated browser contexts, proposal sync, approval invalidation, and confirmation;
-it does not test voice. All actual results and initial failures are recorded in
-[PROGRESS.md](docs/PROGRESS.md).
-
-Python runtime and development dependencies are pinned in `requirements.txt` and
-`requirements-dev.txt`; their direct inputs are `requirements*.in`. To intentionally
-refresh locks, run `uv pip compile requirements.in -o requirements.txt` and
-`uv pip compile requirements-dev.in -o requirements-dev.txt`. Frontend dependencies
-are exact versions with `package-lock.json`. `sp_live/uv.lock` remains independent.
-
-## Phase gate
-
-Stop here. Phase 0's provider connectivity gate is verified: the native-audio
-probe on `samepage-516809` received 107,522 PCM bytes and handled one harmless tool
-call. Billing is enabled and the tested prediction/Cloud Run IAM permissions are
-granted. The Google prerequisite command still exits 1 because the Cloud Run API
-is disabled; enabling it and proving deployment remain future deployment work.
-No room agent, LiveKit Google plugin media path, interruption or attribution has
-been verified. Moving to Phase 1 requires the user's explicit instruction.
+`check_google` changes nothing. `smoke_gemini` sends a synthetic text prompt,
+counts native PCM bytes and handles only the `phase_zero_ping` tool, and discards
+audio and model content. It exits 0 on success, 1 on provider or partial failure,
+and 2 on configuration error. `--mock` makes no calls and reports
+`live_verified: false`. Set `GEMINI_PROVIDER=gemini` and `GOOGLE_API_KEY` to use
+the Gemini Developer API instead of Vertex; that route is untested here.
