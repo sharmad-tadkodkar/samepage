@@ -19,10 +19,11 @@ import Intro from "./Intro";
 import Voice, { type Peer } from "./Voice";
 import TopBar, { type View } from "./TopBar";
 import Pet, { type AiState } from "./Pet";
-import Notes, { type Line } from "./Notes";
+import Notes, { seconds, type Line } from "./Notes";
 import { Agenda, Heard, type Suggestion } from "./Heard";
 import type { Budget } from "./Scene";
 import { initials, tone } from "./ui";
+import { Consensus, GroupNeeds, Tracker } from "./Widgets";
 import "./style.css";
 
 const Scene = lazy(() => import("./Scene"));
@@ -102,6 +103,8 @@ function App() {
   const [ai, setAi] = useState<AiState | null>(null);
   const [petNudge, setPetNudge] = useState(0);
   const [live, setLive] = useState<Line[]>([]);
+  const [latency, setLatency] = useState<{ id: string; ms: number } | null>(null);
+  const shownLatency = useRef(new Set<string>());
   const [askLater, setAskLater] = useState(false);
   const [confirmPip, setConfirmPip] = useState(false);
   const [planNudge, setPlanNudge] = useState(false);
@@ -260,6 +263,21 @@ function App() {
   const host = Boolean(room && user && room.owner === user.uid);
   const notesEpoch = room?.notes.epoch;
   useEffect(() => setLive([]), [notesEpoch]); // deleted lines must not linger in the live buffer
+  useEffect(() => {
+    // A stream reconnect replays the last ten minutes: show only a fresh answer, once.
+    const fresh = [...live].reverse().find(
+      (l) =>
+        l.kind === "pip" &&
+        l.first_audio_ms != null &&
+        !shownLatency.current.has(l.id) &&
+        Date.now() / 1000 - l.at < 30,
+    );
+    if (!fresh) return;
+    shownLatency.current.add(fresh.id);
+    setLatency({ id: fresh.id, ms: fresh.first_audio_ms! });
+    const timer = setTimeout(() => setLatency(null), 9000);
+    return () => clearTimeout(timer);
+  }, [live]);
   const pipOn = Boolean(room?.pip?.on);
   async function setConsent(consent: boolean) {
     setSavingConsent(true);
@@ -499,7 +517,8 @@ function App() {
                 transition={{ duration: 0.25 }}
               >
                 {scene}
-                <div className="room-top">
+                <div className="room-grid">
+                <aside className="room-side">
                   <Agenda
                     key={`agenda-${room.title}-${room.agenda}`}
                     title={room.title}
@@ -514,6 +533,9 @@ function App() {
                       }
                     }}
                   />
+                  <GroupNeeds view={room.private_checkins} />
+                </aside>
+                <div className="room-main">
                   <Heard
                     suggestions={room.suggestions ?? []}
                     answer={async (id, accept) => {
@@ -526,7 +548,6 @@ function App() {
                       }
                     }}
                   />
-                </div>
                 {user && me?.active && voiceJoined ? (
                   <DecisionBoard
                     key={`board-${room.id}`}
@@ -561,6 +582,12 @@ function App() {
                     <p className="lede">Join voice to open the decision board.</p>
                   </div>
                 )}
+                </div>
+                <aside className="room-side">
+                  <Tracker board={room.board} plan={room.plan} />
+                  <Consensus board={room.board} />
+                </aside>
+                </div>
               </motion.main>
             ) : view === "notes" ? (
               <motion.main
@@ -676,6 +703,11 @@ function App() {
               <button className="btn-link" onClick={() => setAskLater(true)}>
                 Not now
               </button>
+            </p>
+          )}
+          {latency && (
+            <p role="status" className="toast latency-toast">
+              Pip's first word came {seconds(latency.ms)} after the question
             </p>
           )}
           {planNudge && view === "room" && (

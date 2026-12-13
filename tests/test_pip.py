@@ -452,6 +452,49 @@ def test_hush_ends_speech_but_stopping_pip_still_cancels_the_answer():
     assert asyncio.run(scenario())
 
 
+def test_answer_card_carries_the_first_audio_time_or_none_if_hushed():
+    import asyncio
+    import contextlib
+
+    async def scenario(speak: bool):
+        saved = []
+        pip = object.__new__(pip_agent.Pip)
+        pip.room_id = "room-one"
+
+        async def announce(*args, **kwargs):
+            pass
+
+        async def store(card):
+            saved.append(card)
+
+        async def synthesize(text):
+            if not speak:
+                raise asyncio.CancelledError  # hushed before any audio
+            yield SimpleNamespace(frame="frame")
+
+        async def capture_frame(frame):
+            pass
+
+        async def wait_for_playout():
+            pass
+
+        pip.announce, pip.store = announce, store
+        pip.tts = SimpleNamespace(synthesize=synthesize)
+        pip.source = SimpleNamespace(
+            capture_frame=capture_frame, wait_for_playout=wait_for_playout
+        )
+        first_audio = asyncio.get_running_loop().create_future()
+        storing = asyncio.create_task(pip.store_card({"text": "Hi"}, first_audio))
+        with contextlib.suppress(asyncio.CancelledError):
+            await pip.say("Hi", time.monotonic() - 1.5, first_audio)
+        await storing
+        return saved[0]
+
+    spoken = asyncio.run(scenario(True))
+    assert 1400 <= spoken["first_audio_ms"] < 3000
+    assert "first_audio_ms" not in asyncio.run(scenario(False))
+
+
 def test_pip_refuses_choices_for_others_and_undecided_budgets():
     refuse = pip_agent.refuse
     assert refuse("record_preference", {"person": "Meera"}, "Ravi Kumar")

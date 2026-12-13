@@ -81,4 +81,5 @@ scripts/deploy.sh worker-on  # start Pip before a session (worker-off afterwards
 
 - [Development and operations](docs/DEVELOPMENT.md): local setup, integrations, tests and limitations
 - [Design decisions](docs/DECISIONS.md): the reasoning and measurements behind each choice
+- [Demo script](docs/DEMO.md): the narrated walkthrough, scene by scene
 - [Roadmap](ROADMAP.md): how the project was built, phase by phase

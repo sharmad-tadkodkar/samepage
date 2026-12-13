@@ -437,9 +437,10 @@ class Pip:
             spoken, cites = SORRY, []
         if not await self.gap(chime):
             return  # someone started talking: an unasked point can wait
-        # The written card is saved while Pip starts speaking.
+        # The written card is saved as Pip starts speaking, with its first-audio time.
+        first_audio = asyncio.get_running_loop().create_future()
         storing = asyncio.create_task(
-            self.store(
+            self.store_card(
                 {
                     "uid": "pip",
                     "name": "Pip",
@@ -451,14 +452,15 @@ class Pip:
                     "sources": self.found[:6],
                     "start": time.time(),
                     "end": time.time(),
-                }
+                },
+                first_audio,
             )
         )
         if self.filler:  # let "Let me look that up." finish first
             with contextlib.suppress(Exception):
                 await outlast(asyncio.wrap_future(self.filler))
             self.filler = None
-        self.speaking = asyncio.create_task(self.say(spoken, heard))
+        self.speaking = asyncio.create_task(self.say(spoken, heard, first_audio))
         await outlast(self.speaking)
         self.spoke_at = time.monotonic()
         await storing
@@ -569,19 +571,34 @@ class Pip:
             return {"error": exc.detail}
         return {"error": "Unknown tool."}
 
-    async def say(self, text: str, heard: float) -> None:
+    async def store_card(self, card: dict, first_audio: asyncio.Future) -> None:
+        """Save the answer card once its first-audio time is known (the Notes chip).
+        say() resolves the future with None if Pip never spoke; the timeout is a net."""
+        try:
+            ms = await asyncio.wait_for(asyncio.shield(first_audio), 20)
+        except TimeoutError:
+            ms = None
+        await self.store(card if ms is None else card | {"first_audio_ms": ms})
+
+    async def say(
+        self, text: str, heard: float, first_audio: asyncio.Future | None = None
+    ) -> None:
         await self.announce("speaking")
         usage.record("tts.characters", len(text))
         first = True
-        async for chunk in self.tts.synthesize(text):
-            if first:
-                first = False
-                # Worker-side latency: end of the wake utterance to Pip's first audio.
-                telemetry.event(
-                    log,
-                    "pip_first_audio",
-                    samepage_room=self.room_id,
-                    ms=round((time.monotonic() - heard) * 1000),
-                )
-            await self.source.capture_frame(chunk.frame)
-        await self.source.wait_for_playout()
+        try:
+            async for chunk in self.tts.synthesize(text):
+                if first:
+                    first = False
+                    # Worker-side latency: end of the wake utterance to Pip's first audio.
+                    ms = round((time.monotonic() - heard) * 1000)
+                    telemetry.event(
+                        log, "pip_first_audio", samepage_room=self.room_id, ms=ms
+                    )
+                    if first_audio and not first_audio.done():
+                        first_audio.set_result(ms)
+                await self.source.capture_frame(chunk.frame)
+            await self.source.wait_for_playout()
+        finally:  # hushed or failed before any audio: the card is saved without a time
+            if first_audio and not first_audio.done():
+                first_audio.set_result(None)

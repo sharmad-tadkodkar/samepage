@@ -1,5 +1,11 @@
 # Architecture decisions
 
+Entries are in date order and are not rewritten, so a later entry can reverse an
+earlier one. The Gemini Live AI participant (Phase 3, 2026-12-06) and the
+button-driven AI controls (UI revamp, 2026-12-11) were replaced by always-on Pip
+(2026-12-12); read those entries as history. The current design is described in
+the 2026-12-12 and 2026-12-13 entries and in `docs/DEVELOPMENT.md`.
+
 ## 2026-12-05 — Phase 0 scope and reuse
 
 The supplied ROADMAP.md is the architecture and phase boundary. The requested work
@@ -259,6 +265,8 @@ livekit-api 2.0.1, plus official documentation:
 
 ## 2026-12-06 — Phase 3 scope and native-audio routing
 
+> **Superseded 2026-12-12** by always-on Pip (Gemini Live was removed; see below).
+
 The user explicitly deferred physical-device acceptance until shared HTTPS cloud
 hosting and authorized Phase 3. Later they authorized proceeding to Phase 4 only
 after end-to-end checks through Phase 3 pass. Deferred tests remain pending, not
@@ -466,6 +474,8 @@ stays at `/health`; provider checks stay in `scripts/`.
   states, counts and timings only, no transcripts, board text or prompts.
 
 ## 2026-12-11 — UI revamp: pages, dock and AI pet
+
+> **Partly superseded 2026-12-12:** the Ask AI / Interrupt AI / Stop AI buttons no longer exist.
 
 - **References.** Moonlitt (Apple Design Award 2026, Interaction) for a single 3D
   hero and floating glass controls; Partiful (Google Play Best App 2024) for one
@@ -694,6 +704,27 @@ Feedback from the first full manual run of `VOICE_CHECK_2.md`.
   and Vertex does not train on prompts, which the terms require. Billing: Essentials
   $7 per 1,000 calls after 10,000 a month. **Not yet measured live:** no key in this
   environment; the four `"needs": "maps"` eval cases run once one is set.
+
+## 2026-12-13 — Latency chip and Hinglish, for the demo
+
+- **Latency chip.** Each Pip answer card stores `first_audio_ms`: the worker-side time
+  from the end of the question to Pip's first audio (the same number as the
+  `pip_first_audio` log event). The card is saved when that audio starts instead of
+  beside it, a few hundred milliseconds later; a hushed or failed answer is saved
+  without the field. Notes shows it on the card and the Room page shows it as a
+  short toast. It is a server-side measure: it excludes browser playback and
+  network to the listener.
+- **Hinglish stays on `en-IN`.** Spike on macOS synthetic voices (one-shot Chirp 3
+  recognition, not streaming): `en-IN` returned Hinglish in Roman script and kept
+  "Hey Pip"; `en-IN,hi-IN` returned Devanagari because detection picks one language
+  per utterance. Roman script matches the app and the wake word, so the default is
+  unchanged. `PIP_STT_LANGUAGES` with more than one code now turns language
+  detection on (the plugin ignores extra languages otherwise). Pip's instructions say
+  to reply in the asker's language in Roman script. Four Hinglish eval cases were
+  added (`hinglish_*`): 8 of 12 on the first run, and the failing case passed 3 of 3
+  on a rerun; the "not decided" budget case fails sometimes in English too. Not
+  tested: real speakers, noise, streaming, or how the en-IN voice reads a Roman
+  Hinglish reply.
 
 ## 2026-12-13 — Pip's weak spots: checks in code, not only in the prompt
 

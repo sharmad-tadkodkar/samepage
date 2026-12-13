@@ -121,7 +121,18 @@ export function Agenda({
       ) : (
         <>
           <h2 className="eyebrow">Agenda</h2>
-          <p className="agenda-text">{agenda || "Add an agenda so Pip knows what to track."}</p>
+          {agenda ? (
+            <ul className="agenda-text">
+              {agenda
+                .split("\n")
+                .filter((line) => line.trim())
+                .map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+            </ul>
+          ) : (
+            <p className="agenda-text">Add an agenda so Pip knows what to track.</p>
+          )}
           {host && (
             <button
               className="btn-link"
