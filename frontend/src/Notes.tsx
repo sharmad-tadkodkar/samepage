@@ -12,8 +12,11 @@ export type Line = {
   question?: string;
   asker?: string;
   cites?: string[];
+  first_audio_ms?: number; // server-measured: end of the question to Pip's first audio
   sources?: { title: string; uri: string; maps?: boolean }[];
 };
+/** "2.3 s" for the latency chip. */
+export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 type Part = { id: string; start: number; end: number; text: string };
 type Usage = {
   lines: { unit: string; quantity: number; usd: number | null; source: string | null; checked: string | null }[];
@@ -202,6 +205,14 @@ export default function Notes({
                   <p className="fine">
                     <time>{clock(line.at)}</time>{" "}
                     {line.asker ? `${name(line.asker)} asked: ${line.question}` : "Pip joined in"}
+                    {line.first_audio_ms != null && (
+                      <span
+                        className="latency-chip"
+                        title="Measured on the server from the end of the question to the first sound of Pip's answer"
+                      >
+                        first word in {seconds(line.first_audio_ms)}
+                      </span>
+                    )}
                   </p>
                   <p>
                     <Icon name="sparkle" /> <b>Pip:</b> {line.text}

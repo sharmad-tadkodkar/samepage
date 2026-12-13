@@ -4,7 +4,7 @@
 
 **Purpose:** A phased implementation guide for Codex and human contributors. Build a voice-native collaborative workspace where humans talk to each other, Gemini Live participates as an AI facilitator, and group conversations become structured decisions and approved actions.
 
-**Status:** Proposed roadmap; nothing in this document is a claim that a feature is already implemented. Inspect the repository before making changes.
+**Status (2026-12-13):** Phases 0–7 are built and deployed; Phase 8 is not started. This file is the original plan and is kept as written, so it is not a description of the current system. Where the build departed from it, notably the AI voice (Gemini Live was replaced by Pip: Chirp 3 speech-to-text, Gemini text with tools, Cloud Text-to-Speech), `docs/DECISIONS.md` has the reason and `docs/PROGRESS.md` has the evidence. Inspect the repository before making changes.
 
 ## 1. Product boundaries
 

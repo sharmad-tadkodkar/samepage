@@ -32,7 +32,8 @@ scripts/deploy.sh on-demand   # back to scale-to-zero, worker off
 scripts/deploy.sh status
 ```
 
-Settings come from `.env`; `frontend/.env.local` (public Firebase web config) is
+Settings come from `.env` (every variable, with its default, is listed in
+`.env.example`); `frontend/.env.local` (public Firebase web config) is
 baked into the page at build time. `deploy` uses `MIN_INSTANCES` (default 0) and
 `WORKER_INSTANCES` (default 1). Pip needs the Speech-to-Text and Text-to-Speech APIs
 enabled in the project. Run the live browser tests against the deployment with
@@ -41,7 +42,8 @@ needs `RESEARCH_DELAY_SECONDS=45`.
 
 ## Run locally (development)
 
-From the repository root (Python 3.11+, Node 22.12+):
+From the repository root (Python 3.14, the version the image and the pinned
+requirements use; Node 22.12+):
 
 ```sh
 source .venv/bin/activate
@@ -174,9 +176,10 @@ See [Firebase web setup](https://firebase.google.com/docs/web/setup),
 
 ```sh
 python -m pytest -q
-python -m ruff check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py scripts tests
-python -m ruff format --check app.py config.py room_api.py agent_control.py agent_policy.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py scripts tests
-python -m mypy room_api.py decision_board.py planning.py integrations.py telemetry.py gemini_turn.py voice_agent.py agent_control.py agent_policy.py config.py --ignore-missing-imports
+python -m ruff check .
+python -m ruff format --check .
+# mypy is not clean: as of 2026-12-13 it reports 25 errors in 7 files (mostly in Pip's worker code)
+python -m mypy room_api.py decision_board.py planning.py integrations.py telemetry.py voice_agent.py agent_control.py config.py --ignore-missing-imports
 cd frontend
 npm run build
 SAMEPAGE_API_PORT=8770 ROOMS_SMOKE=1 VOICE_SMOKE=1 VOICE_SOAK_SECONDS=300 npm test

@@ -1,8 +1,13 @@
 # Implementation progress
 
-**Current status: Phase 5 PASSED (local).** Phase 6 not started. The Phase 2
-and Phase 3 physical-device checks remain explicitly deferred until shared
-HTTPS hosting.
+**Current status (2026-12-13): Phases 0–7 built and deployed** to Cloud Run
+(https://samepage-352001352273.us-central1.run.app), followed by the UI revamp,
+always-on Pip, the action gateway with vendor enquiries and private check-ins, and
+Pip round 2. The per-phase sections below are dated records of what was true when
+each was written; later work supersedes some of it (the Gemini Live AI voice was
+replaced by Pip) and is summarised under **After Phase 7** at the end.
+The separate-device checks (`VOICE_CHECK.md`, `VOICE_CHECK_2.md`), latency
+percentiles, cost from actual billing, and the demo video are still not done.
 
 ## Phase 0 — 2026-12-05 — initial pass (historical)
 
@@ -801,3 +806,35 @@ developer's ADC identity. The user created the dedicated "SamePage demo" calenda
 - Separate-device test with real people and microphones (docs/VOICE_CHECK.md).
 - Latency p50/p95 with a recorded sample size; cost from actual billing.
 - Demo script, video and submission material.
+
+## After Phase 7 — 2026-12-11 to 2026-12-13
+
+The reasoning and measurements for each item are in `docs/DECISIONS.md` under the
+same dates. This section records only what exists in the code.
+
+- **UI revamp (2026-12-11).** Lobby, Room and Plan pages with a persistent voice
+  dock, a 3D globe, and the pet Pip as the AI switch.
+- **Always-on Pip (2026-12-12).** Replaces the Gemini Live facilitator
+  (`gemini_turn.py` and the Ask AI buttons are gone). The host turns Pip on
+  (`pip_agent.py`, `agent_control.py`, `voice_agent.py`, `wake.py`); members opt in
+  to being heard; each opted-in microphone gets its own Chirp 3 stream; answers are
+  Gemini text with tool calls, spoken with Cloud Text-to-Speech. Notes
+  (`transcript.py`, `memory.py`) keep lines and summaries for 30 days; cost metering
+  is in `usage.py`; board suggestions in `suggestions.py`.
+- **Action gateway, vendor enquiries, private check-ins (2026-12-12).** `gateway.py`
+  lists every model tool and human action with its gate; `enquiry.py` drafts,
+  approves and sends vendor emails through Gmail (not yet verified against a live
+  mailbox); `private.py` and `checkin.py` hold private notes shown to the group only
+  as anonymous counts.
+- **Pip round 2 (2026-12-13).** Today's date and Google Maps grounding, search links
+  for flights, trains and buses, conversational turn-taking (`turns.py`), ranked
+  choices (up to three places) and budget ranges, shared edits of enquiry drafts,
+  folding Notes.
+
+**Checked 2026-12-13 (offline only):** `python -m pytest -q` **106 passed**;
+`ruff check .` clean; `ruff format --check .` reports `usage.py` as unformatted;
+`mypy` reports 25 errors (see `docs/DEVELOPMENT.md`). Frontend build, live browser
+tests and the manual voice checks were not run for this entry.
+
+**Next:** run `VOICE_CHECK_2.md` with real people on separate devices, record latency
+percentiles and actual cost, then prepare the demo script and video.

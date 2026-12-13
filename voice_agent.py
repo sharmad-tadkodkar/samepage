@@ -78,7 +78,8 @@ def speech_to_text():
         model=settings.stt_model,
         location=settings.stt_location,
         languages=settings.stt_languages,
-        detect_language=False,
+        # The plugin ignores extra languages unless detection is on, e.g. en-IN,hi-IN.
+        detect_language=len(settings.stt_languages) > 1,
         interim_results=True,
         # With Chirp 3 the plugin delivers no interims (measured), so START_OF_SPEECH is
         # the only start time a line gets (speech_ms and the line's "start").
