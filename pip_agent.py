@@ -1,5 +1,5 @@
-"""Pip answers "Hey Pip, …": Gemini text with tools, Model Armor on the way in and
-out, then Google Cloud TTS into the room. One answer at a time, latest question
+"""Pip answers "Hey Pip, …": the ADK orchestrator agent (orchestrator.py) with
+these tools, Model Armor on the way in and out, then Google Cloud TTS into the room. One answer at a time, latest question
 waiting. Tools write only as the person who asked, and only while Pip is on and
 that person consents (re-checked inside the room transaction)."""
 
@@ -9,7 +9,6 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import date
-from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -21,6 +20,7 @@ from pydantic import ValidationError
 
 import integrations
 import memory
+import orchestrator
 import room_api
 import telemetry
 import usage
@@ -202,6 +202,22 @@ class Pip:
         self.found: list[dict] = []  # look_up sources and links for the current answer
         self.spoke_at = float("-inf")  # when Pip last finished speaking
         self.quiet_for: Callable[[], float] = lambda: float("inf")  # since anyone spoke
+        settings = pip_settings()
+        llm = orchestrator.model(settings.model, settings.location, source="answer")
+        self.maps = orchestrator.maps_toolset()  # read-only, so chimes get it too
+        self.runners = {  # by chime: an unasked point gets read-only tools
+            chime: orchestrator.runner(
+                "pip_chime" if chime else "pip",
+                INSTRUCTIONS + (orchestrator.MAPS_RULE if self.maps else ""),
+                tools.function_declarations or [],
+                self.dispatch,
+                llm=llm,
+                extra=[self.maps] if self.maps else [],
+                before_tool=self.before_tool,
+                after_tool=self.after_tool,
+            )
+            for chime, tools in ((False, TOOLS), (True, READ_ONLY))
+        }
 
     async def publish(self) -> None:
         track = rtc.LocalAudioTrack.create_audio_track("Pip", self.source)
@@ -210,6 +226,12 @@ class Pip:
         )
         self.loop = asyncio.get_running_loop()
         asyncio.create_task(self.prepare_filler())
+        if self.maps:  # open the MCP session and cache its tool list before a question
+            asyncio.create_task(self.warm_maps())
+
+    async def warm_maps(self) -> None:
+        with contextlib.suppress(Exception):
+            await self.maps.get_tools()
 
     async def prepare_filler(self) -> None:
         """Synthesize the filler once so it plays instantly; it is optional.
@@ -231,6 +253,21 @@ class Pip:
         )
         for frame in self.filler_frames:
             await self.source.capture_frame(frame)
+
+    def start_filler(self) -> None:
+        """Play "Let me look that up." once per answer; callable from any thread."""
+        if self.loop and self.filler is None:
+            self.filler = asyncio.run_coroutine_threadsafe(
+                self.play_filler(), self.loop
+            )
+
+    def before_tool(self, tool, args, tool_context) -> None:
+        if tool.name in orchestrator.MAPS_TOOLS:
+            self.start_filler()
+
+    def after_tool(self, tool, args, tool_context, tool_response) -> None:
+        if tool.name in orchestrator.MAPS_TOOLS:
+            self.found += orchestrator.maps_sources(tool_response)
 
     def ask(self, uid: str, name: str, question: str) -> None:
         self.waiting = (uid, name, question, time.monotonic())  # latest question wins
@@ -296,9 +333,7 @@ class Pip:
             if not chime:
                 await asyncio.to_thread(integrations.screen, question)
             marks.append(time.monotonic())
-            reply = await asyncio.to_thread(
-                self.think, uid, name, question, text, answer_id
-            )
+            reply = await self.think(uid, name, question, text, answer_id)
             marks.append(time.monotonic())
             spoken, cites = memory.split_cites(reply, labels)
             if chime and (not spoken or spoken.upper().startswith("PASS")):
@@ -351,54 +386,20 @@ class Pip:
         self.spoke_at = time.monotonic()
         await storing
 
-    def think(
+    async def think(
         self, uid: str, name: str, question: str, context: str, answer_id: str
     ) -> str:
-        """Blocking Gemini call with at most three tool rounds."""
-        client, model = integrations.gemini_client(), pip_settings().model
+        """The orchestrator agent: at most four model calls, tools as the asker."""
         said = f"{name} says to you: {question}" if uid else CHIME
-        contents: list[Any] = [
-            types.Content(role="user", parts=[types.Part(text=f"{context}\n\n{said}")])
-        ]
-        config = types.GenerateContentConfig(
-            system_instruction=INSTRUCTIONS,
-            tools=[TOOLS if uid else READ_ONLY],
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(
-                disable=True
-            ),
-            thinking_config=integrations.LOW,
+        reply = await orchestrator.run(
+            self.runners[not uid],
+            f"{context}\n\n{said}",
+            {"uid": uid, "answer_id": answer_id},
         )
-        for _ in range(4):
-            sent = list(contents)
+        return reply or SORRY
 
-            def call(sent=sent):
-                response = client.models.generate_content(
-                    model=model, contents=sent, config=config
-                )
-                usage.gemini("answer", response)  # every hedge lane is billed
-                return response
-
-            # Flash-Lite usually answers in 1-2 s, so a backup starts early.
-            response = integrations.hedged(call, delays=(2.5, 5.0))
-            calls = response.function_calls or []
-            if not calls:
-                return response.text or SORRY
-            contents.append(response.candidates[0].content)
-            contents.append(
-                types.Content(
-                    role="tool",
-                    parts=[
-                        types.Part.from_function_response(
-                            name=c.name,
-                            response=self.tool(
-                                c.name, dict(c.args or {}), uid, answer_id
-                            ),
-                        )
-                        for c in calls
-                    ],
-                )
-            )
-        return SORRY
+    def dispatch(self, name: str, args: dict, state: dict) -> dict:
+        return self.tool(name, args, state["uid"], state["answer_id"])
 
     def tool(self, name: str, args: dict, uid: str, answer_id: str) -> dict:
         if not uid and name != "look_up":
@@ -458,10 +459,7 @@ class Pip:
                     "note": "Members approve it on the Plan page; only the host can send.",
                 }
             if name == "look_up":
-                if self.loop and self.filler is None:  # runs in think's thread
-                    self.filler = asyncio.run_coroutine_threadsafe(
-                        self.play_filler(), self.loop
-                    )
+                self.start_filler()
                 found = integrations.look_up(str(args.get("query", ""))[:300])
                 self.found += found["sources"]
                 origin, to = (

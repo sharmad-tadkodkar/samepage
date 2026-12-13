@@ -8,10 +8,13 @@ aiohappyeyeballs==2.7.1
     # via aiohttp
 aiohttp==3.14.5
     # via
+    #   google-adk
     #   livekit-agents
     #   livekit-api
 aiosignal==1.4.0
     # via aiohttp
+aiosqlite==0.22.1
+    # via google-adk
 annotated-doc==0.0.7
     # via
     #   fastapi
@@ -21,14 +24,22 @@ annotated-types==0.8.0
 anyio==4.16.0
     # via
     #   fastapi
+    #   google-adk
     #   google-genai
     #   httpx
     #   httpx2
+    #   mcp
     #   openai
+    #   sse-starlette
     #   starlette
     #   watchfiles
 attrs==26.1.0
-    # via aiohttp
+    # via
+    #   aiohttp
+    #   jsonschema
+    #   referencing
+authlib==1.9.11
+    # via google-adk
 av==19.0.2
     # via livekit-agents
 cachecontrol==0.15.0
@@ -47,14 +58,18 @@ charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via
+    #   google-adk
     #   livekit-agents
     #   uvicorn
 colorama==0.4.6
     # via livekit-agents
 cryptography==51.0.1
     # via
+    #   authlib
     #   firebase-admin
+    #   google-adk
     #   google-auth
+    #   joserfc
     #   pyjwt
 distro==1.9.0
     # via google-genai
@@ -63,13 +78,17 @@ docstring-parser==0.18.0
 eval-type-backport==0.4.0
     # via livekit-agents
 fastapi==0.165.1
-    # via -r requirements.in
+    # via
+    #   -r requirements.in
+    #   google-adk
 firebase-admin==7.8.0
     # via -r requirements.in
 frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
+google-adk==2.16.1
+    # via -r requirements.in
 google-api-core==2.45.0
     # via
     #   firebase-admin
@@ -81,6 +100,7 @@ google-api-core==2.45.0
 google-auth==2.63.3
     # via
     #   -r requirements.in
+    #   google-adk
     #   google-api-core
     #   google-cloud-core
     #   google-cloud-firestore
@@ -108,6 +128,7 @@ google-crc32c==1.9.1
 google-genai==3.7.0
     # via
     #   -r requirements.in
+    #   google-adk
     #   livekit-plugins-google
 google-resumable-media==2.11.0
     # via google-cloud-storage
@@ -117,6 +138,8 @@ googleapis-common-protos==1.76.0
     #   grpcio-status
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
+graphviz==0.21
+    # via google-adk
 grpcio==1.86.0
     # via
     #   google-api-core
@@ -143,12 +166,15 @@ httpcore2==2.18.0
 httptools==0.9.0
     # via uvicorn
 httpx==0.28.1
-    # via firebase-admin
+    # via
+    #   firebase-admin
+    #   google-adk
 httpx2==2.18.0
     # via
     #   google-genai
     #   livekit-agents
     #   livekit-plugins-google
+    #   mcp
     #   openai
 hyperframe==6.1.0
     # via h2
@@ -162,8 +188,16 @@ idna==3.21
     #   yarl
 jiter==0.19.0
     # via openai
+joserfc==1.8.0
+    # via authlib
 json-repair==0.63.5
     # via livekit-agents
+jsonschema==4.26.0
+    # via
+    #   google-adk
+    #   mcp
+jsonschema-specifications==2025.9.1
+    # via jsonschema
 livekit==1.2.1
     # via livekit-agents
 livekit-agents==1.9.1
@@ -186,6 +220,10 @@ livekit-protocol==2.0.1
     #   livekit-api
 markdown-it-py==4.3.0
     # via rich
+mcp==2.3.0
+    # via google-adk
+mcp-types==2.3.0
+    # via mcp
 mdurl==0.1.2
     # via markdown-it-py
 msgpack==1.2.4
@@ -203,45 +241,50 @@ numpy==2.5.5
     #   livekit-agents
 openai==3.65.0
     # via livekit-agents
-opentelemetry-api==1.45.3
+opentelemetry-api==1.45.2
     # via
     #   fastapi
+    #   google-adk
     #   google-api-core
     #   livekit-agents
+    #   mcp
     #   opentelemetry-exporter-http-transport
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
     #   opentelemetry-sdk
     #   opentelemetry-semantic-conventions
-opentelemetry-exporter-http-transport==0.66b3
+opentelemetry-exporter-http-transport==0.66b2
     # via opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp==1.45.3
+opentelemetry-exporter-otlp==1.45.2
     # via livekit-agents
-opentelemetry-exporter-otlp-common==0.66b3
+opentelemetry-exporter-otlp-common==0.66b2
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.45.3
+opentelemetry-exporter-otlp-proto-common==1.45.2
     # via
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-grpc==1.45.3
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
     # via opentelemetry-exporter-otlp
-opentelemetry-exporter-otlp-proto-http==1.45.3
+opentelemetry-exporter-otlp-proto-http==1.45.2
     # via opentelemetry-exporter-otlp
-opentelemetry-proto==1.45.3
+opentelemetry-proto==1.45.2
     # via
     #   opentelemetry-exporter-otlp-proto-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-sdk==1.45.3
+opentelemetry-sdk==1.45.2
     # via
+    #   google-adk
     #   livekit-agents
     #   opentelemetry-exporter-otlp-common
     #   opentelemetry-exporter-otlp-proto-grpc
     #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-semantic-conventions==0.66b3
+opentelemetry-semantic-conventions==0.66b2
     # via opentelemetry-sdk
+packaging==26.4
+    # via google-adk
 prometheus-client==0.26.0
     # via livekit-agents
 propcache==0.5.4
@@ -280,8 +323,11 @@ pydantic==2.14.4
     # via
     #   -r requirements.in
     #   fastapi
+    #   google-adk
     #   google-genai
     #   livekit-agents
+    #   mcp
+    #   mcp-types
     #   openai
     #   typer
 pydantic-core==2.50.5
@@ -293,17 +339,29 @@ pyjwt==2.15.1
     #   firebase-admin
     #   livekit-agents
     #   livekit-api
+    #   mcp
 python-dotenv==1.2.4
     # via
     #   -r requirements.in
+    #   google-adk
     #   uvicorn
+python-multipart==0.0.34
+    # via
+    #   google-adk
+    #   mcp
 pyyaml==6.0.4
     # via
+    #   google-adk
     #   livekit-agents
     #   uvicorn
+referencing==0.37.0
+    # via
+    #   jsonschema
+    #   jsonschema-specifications
 requests==2.34.2
     # via
     #   cachecontrol
+    #   google-adk
     #   google-api-core
     #   google-auth
     #   google-cloud-storage
@@ -312,6 +370,10 @@ requests==2.34.2
     #   opentelemetry-exporter-otlp-proto-http
 rich==15.0.0
     # via typer
+rpds-py==2026.9.1
+    # via
+    #   jsonschema
+    #   referencing
 shellingham==1.5.4
     # via typer
 sniffio==1.3.1
@@ -320,10 +382,18 @@ sniffio==1.3.1
     #   openai
 sounddevice==0.5.6
     # via livekit-agents
+sse-starlette==3.7.2
+    # via mcp
 starlette==1.10.0
-    # via fastapi
+    # via
+    #   fastapi
+    #   google-adk
+    #   mcp
+    #   sse-starlette
 tenacity==9.1.4
-    # via google-genai
+    # via
+    #   google-adk
+    #   google-genai
 truststore==0.10.5
     # via
     #   httpcore2
@@ -340,9 +410,12 @@ typing-extensions==4.16.0
     # via
     #   anyio
     #   fastapi
+    #   google-adk
     #   google-genai
     #   grpcio
     #   livekit-agents
+    #   mcp
+    #   mcp-types
     #   openai
     #   opentelemetry-api
     #   opentelemetry-exporter-otlp-proto-grpc
@@ -355,19 +428,26 @@ typing-extensions==4.16.0
 typing-inspection==0.4.5
     # via
     #   fastapi
+    #   mcp
     #   pydantic
 urllib3==2.8.0
     # via requests
 uvicorn==0.55.0
-    # via -r requirements.in
+    # via
+    #   -r requirements.in
+    #   google-adk
+    #   mcp
 uvloop==0.23.0
     # via uvicorn
+watchdog==7.1.1
+    # via google-adk
 watchfiles==1.3.0
     # via
     #   livekit-agents
     #   uvicorn
-websockets==17.4
+websockets==15.0.1
     # via
+    #   google-adk
     #   google-genai
     #   livekit-plugins-google
     #   uvicorn

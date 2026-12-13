@@ -23,6 +23,25 @@ POLICY = {
         "effect": "read",
         "where": "integrations",
     },
+    # Google Maps MCP tools (orchestrator.MAPS_TOOLS), only when MAPS_API_KEY is set
+    "compute_routes": {
+        "caller": "model",
+        "gate": "none",
+        "effect": "read",
+        "where": "orchestrator",
+    },
+    "lookup_weather": {
+        "caller": "model",
+        "gate": "none",
+        "effect": "read",
+        "where": "orchestrator",
+    },
+    "search_places": {
+        "caller": "model",
+        "gate": "none",
+        "effect": "read",
+        "where": "orchestrator",
+    },
     "record_preference": {
         "caller": "model",
         "gate": "asker_turn",

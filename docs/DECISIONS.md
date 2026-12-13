@@ -640,3 +640,57 @@ Feedback from the first full manual run of `VOICE_CHECK_2.md`.
   because any edit clears every vote and re-freezes voters, and only the host sends.
 - **Notes layout.** Each Notes section folds (state kept per browser); the side column
   no longer sticks, which cut off its top cards on short windows.
+
+## 2026-12-13 — Pip on Google ADK, with evals as the gate
+
+- **What moved.** Pip's answer loop and the grounded research job now run on Google
+  ADK 2.16.1 (`orchestrator.py`). Pip's orchestrator (`LlmAgent`) converses and
+  captures information with the same five tools, reused from the existing
+  `FunctionDeclaration`s and dispatched by the same `Pip.tool`, so every gate is
+  unchanged (`room_api.mutate`, approvals, Model Armor at the edges). Research is an
+  ADK `Workflow`: a searcher grounded in Google Search, then an extractor with the
+  `list[Candidate]` schema, returning the same dict to `planning`.
+- **Not a sub-agent tree.** LLM transfer to a sub-agent costs a model round trip
+  per hop, too slow for voice. Slow work stays behind tools as background jobs
+  (research, enquiry drafting), which also keeps planning's version check on late
+  results. `turns.decide`, suggestions, summaries and enquiry drafting stay plain
+  single calls: ADK would add nothing to one structured call with no tools. The
+  private check-in loop also stays as it was (multi-turn history, sync handlers).
+- **What ADK needed to match.** (1) Hedging: ADK does not race requests, so
+  `HedgedGemini` races lanes at 2.5 s and 5 s like `integrations.hedged`, on copies
+  of the request, metering each lane and cancelling losers. (2) The prompt: ADK
+  appends 'You are an agent. Your internal name is "pip".' With it, "maybe fifty
+  or sixty, I haven't decided" recorded a budget in 6 of 10 answers against 0 of 10
+  for the old loop, so a `before_model_callback` sends the instruction as written;
+  the first request is now the same as before (1029 vs 1030 prompt tokens).
+  (3) ADK runs one reply's tool calls concurrently; a FIFO lock keeps writes in the
+  model's order, look-ups stay parallel. (4) Span content capture defaults on, so
+  `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS=false`, and the `google_adk` logger is held
+  at WARNING (its DEBUG logs carry prompts). Gain: a hushed or superseded answer is
+  now cancelled instead of running on in a thread.
+- **Measured, 2026-12-13, live Vertex, local machine** (`scripts/eval_pip.py`,
+  26 cases x 5 runs per engine, interleaved; room tools stubbed):
+  old loop 121/130 passed, p50 1488 ms, p95 2146 ms; ADK 117/130, p50 1578 ms,
+  p95 2252 ms; 1.58 model lanes per answer for both. ADK framework time is 1-2 ms
+  per answer and the async client 10-30 ms; the rest is endpoint noise. The pass
+  gap is sampling noise: an earlier run had ADK ahead (126 vs 118), and the cases
+  that move (`board_summary`, `chime_past_date`, `pref_for_someone_else`) fail on
+  the first, identical request. Research (`scripts/eval_research.py`, 4 cases x 3):
+  12/12 for both, 6 options, full coverage of the requested places, 4.5 vs 4.4
+  sources, p50 15.4 s old vs 17.0 s ADK and p95 29.6 vs 28.4 s (runs ranged 9-47 s).
+- **Weak spots found by the eval (both engines).** "Not decided" budgets are
+  sometimes recorded anyway (up to 4 of 10), a request to record a choice for
+  someone else is sometimes written as the asker's own, and an unasked past date is
+  sometimes let pass. These predate ADK; the eval now measures any prompt fix.
+- **Google Maps MCP tools.** With `MAPS_API_KEY` set, Pip also gets
+  `compute_routes`, `lookup_weather` and `search_places` from Google's Maps server
+  (Maps Experience agent tools, `https://mapstools.googleapis.com/mcp`, Streamable
+  HTTP, `X-Goog-Api-Key`). `search_along_route` is left out (always billed as Pro).
+  The tool list is cached for an hour (ADK otherwise re-lists tools on every model
+  call) and the session is opened when Pip joins. They are read-only
+  (`gateway.POLICY`), so unasked points get them too. Maps attribution
+  (`{title, url}`) is added to the answer card, labelled "Google Maps" as Notes
+  already does; the terms allow keeping grounded output in a user's chat history,
+  and Vertex does not train on prompts, which the terms require. Billing: Essentials
+  $7 per 1,000 calls after 10,000 a month. **Not yet measured live:** no key in this
+  environment; the four `"needs": "maps"` eval cases run once one is set.

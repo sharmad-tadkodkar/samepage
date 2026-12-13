@@ -20,6 +20,7 @@ from fastapi import HTTPException
 from pydantic import Field
 
 import integrations
+import orchestrator
 import telemetry
 import usage
 from decision_board import Board, Constraint, Input, Preference, Revision
@@ -360,7 +361,7 @@ def research(budget: int, destinations: list[str]) -> dict:
         return sample(budget, destinations)
     started = time.monotonic()
     try:
-        found = integrations.web_research(budget, destinations)
+        found = orchestrator.research(budget, destinations)
     except Exception:  # noqa: BLE001 - model/grounding error: keep a working demo
         log.exception("Web research failed; using sample inventory")
         return sample(budget, destinations, "Web research unavailable; sample shown.")
