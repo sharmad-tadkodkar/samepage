@@ -210,7 +210,25 @@ def test_maps_tools_stay_off_without_a_key(monkeypatch):
     assert orchestrator.maps_toolset() is None
     monkeypatch.setenv("MAPS_API_KEY", "test-key")
     toolset = orchestrator.maps_toolset()
-    assert toolset.tool_filter == list(orchestrator.MAPS_TOOLS)
+    assert toolset.inner.tool_filter == list(orchestrator.MAPS_TOOLS)
+
+
+def test_maps_tools_show_short_declarations_and_call_the_real_tool():
+    seen = []
+
+    class Real(orchestrator.BaseTool):
+        async def run_async(self, *, args, tool_context):
+            seen.append(args)
+            return {"ok": True}
+
+    slim = orchestrator.Slim(Real(name="lookup_weather", description="x" * 9000))
+    declared = slim._get_declaration()
+    assert declared.name == "lookup_weather" and len(str(declared)) < 1500
+    out = asyncio.run(
+        slim.run_async(args={"location": {"address": "Goa"}}, tool_context=None)
+    )
+    assert out == {"ok": True}
+    assert seen == [{"capabilities": ["WEATHER"], "location": {"address": "Goa"}}]
 
 
 def test_a_forced_retry_must_call_a_tool_on_its_first_turn_only():

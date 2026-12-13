@@ -27,6 +27,7 @@ from google.adk.models import Gemini  # noqa: E402
 from google.adk.runners import Runner  # noqa: E402
 from google.adk.sessions import InMemorySessionService  # noqa: E402
 from google.adk.tools import BaseTool, ToolContext, google_search  # noqa: E402
+from google.adk.tools.base_toolset import BaseToolset  # noqa: E402
 from google.adk.tools.mcp_tool import McpToolset  # noqa: E402
 from google.adk.tools.mcp_tool.mcp_session_manager import (  # noqa: E402
     StreamableHTTPConnectionParams,
@@ -232,18 +233,105 @@ MAPS_RULE = (
 )
 
 
-def maps_toolset() -> McpToolset | None:
+PLACE = {
+    "type": "object",
+    "properties": {"address": {"type": "string", "description": "Place or address"}},
+    "required": ["address"],
+}
+# Short declarations for the model. Google's own schemas are ~77,000 characters, which
+# put ~34,000 prompt tokens on every Pip request (measured 2026-12-13); calls still go
+# to the MCP server unchanged.
+SLIM = {
+    "compute_routes": types.FunctionDeclaration(
+        name="compute_routes",
+        description="Google Maps route: distance and travel time between two places.",
+        parameters_json_schema={
+            "type": "object",
+            "properties": {
+                "origin": PLACE,
+                "destination": PLACE,
+                "travelMode": {
+                    "type": "string",
+                    "enum": ["DRIVE", "WALK", "BICYCLE", "TRANSIT"],
+                },
+            },
+            "required": ["origin", "destination"],
+        },
+    ),
+    "lookup_weather": types.FunctionDeclaration(
+        name="lookup_weather",
+        description="Google Maps weather: now, or the forecast for a day up to 10 days ahead.",
+        parameters_json_schema={
+            "type": "object",
+            "properties": {
+                "location": PLACE,
+                "date": {
+                    "type": "object",
+                    "description": "Leave out for current conditions",
+                    "properties": {
+                        "year": {"type": "integer"},
+                        "month": {"type": "integer"},
+                        "day": {"type": "integer"},
+                    },
+                },
+            },
+            "required": ["location"],
+        },
+    ),
+    "search_places": types.FunctionDeclaration(
+        name="search_places",
+        description="Google Maps places search (cafes, hotels, sights): names, ratings, links.",
+        parameters_json_schema={
+            "type": "object",
+            "properties": {"textQuery": {"type": "string"}},
+            "required": ["textQuery"],
+        },
+    ),
+}
+
+
+class Slim(BaseTool):
+    """An MCP tool shown to the model with its short declaration from SLIM."""
+
+    def __init__(self, tool: BaseTool):
+        super().__init__(name=tool.name, description=SLIM[tool.name].description or "")
+        self.tool = tool
+
+    def _get_declaration(self) -> types.FunctionDeclaration:
+        return SLIM[self.name]
+
+    async def run_async(self, *, args: dict, tool_context: ToolContext):
+        if self.name == "lookup_weather":
+            args = {"capabilities": ["WEATHER"]} | args
+        return await self.tool.run_async(args=args, tool_context=tool_context)
+
+
+class SlimMaps(BaseToolset):
+    def __init__(self, inner: McpToolset):
+        super().__init__()
+        self.inner = inner
+
+    async def get_tools(self, readonly_context=None) -> list[BaseTool]:
+        return [Slim(t) for t in await self.inner.get_tools(readonly_context)]
+
+    async def close(self) -> None:
+        await self.inner.close()
+
+
+def maps_toolset() -> SlimMaps | None:
     """Google's Maps MCP server (Maps Experience agent tools), or None without a key.
     The tool list is cached: by default ADK re-lists tools on every model call."""
     key = os.getenv("MAPS_API_KEY", "").strip()
     if not key:
         return None
-    return McpToolset(
-        connection_params=StreamableHTTPConnectionParams(
-            url=MAPS_MCP, headers={"X-Goog-Api-Key": key}, timeout=5
-        ),
-        tool_filter=list(MAPS_TOOLS),
-        tool_list_cache_ttl_seconds=3600,
+    return SlimMaps(
+        McpToolset(
+            connection_params=StreamableHTTPConnectionParams(
+                url=MAPS_MCP, headers={"X-Goog-Api-Key": key}, timeout=5
+            ),
+            tool_filter=list(MAPS_TOOLS),
+            tool_list_cache_ttl_seconds=3600,
+        )
     )
 
 
