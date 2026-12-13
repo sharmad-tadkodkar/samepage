@@ -374,7 +374,7 @@ details[open] > .fold { margin-bottom: 0; }
 .orb-core { inset: 25%; width: 50%; height: 50%; background: radial-gradient(#7a4cf2, #4b26c4 70%, #3a1c9e); border: 3px solid rgba(231,221,255,.9); box-shadow: 0 0 40px 4px rgba(165,123,255,.9), inset 0 0 24px rgba(216,200,255,.6); overflow: visible; }
 .wave { fill: none; stroke: #fff; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; animation: h-pulse 1.2s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
 .orb-label { bottom: 14%; border-radius: 999px; padding: 4px 10px; background: rgba(26,17,71,.7); font-size: calc(var(--u) * 12); font-weight: 600; color: #dcd5ff; white-space: nowrap; }
-.spot { margin: 0; border-radius: calc(var(--u) * 28); overflow: hidden; outline: 2px solid rgba(255,255,255,.22); outline-offset: -2px; box-shadow: 0 18px 40px -6px rgba(11,6,48,.45); transition: translate .3s, box-shadow .3s; animation: h-pop .6s both; }
+.spot { margin: 0; background: #3b2a9a; border-radius: calc(var(--u) * 28); overflow: hidden; outline: 2px solid rgba(255,255,255,.22); outline-offset: -2px; box-shadow: 0 18px 40px -6px rgba(11,6,48,.45); transition: translate .3s, box-shadow .3s; animation: h-pop .6s both; }
 .spot img { width: 100%; height: 100%; }
 .spot.is-now { translate: 0 -4px; box-shadow: 0 0 0 2px var(--mint), 0 22px 44px -6px rgba(11,6,48,.5); }
 .spot figcaption { position: absolute; left: calc(var(--u) * 12); bottom: calc(var(--u) * 12); display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(26,17,71,.72); font-size: calc(var(--u) * 12); font-weight: 600; white-space: nowrap; }
@@ -394,6 +394,13 @@ details[open] > .fold { margin-bottom: 0; }
 .ticket-meta { font-size: .85rem; font-weight: 500; color: #5b5390; }
 .ticket-faces { display: flex; }
 .ticket-faces img { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #f7f4ff; margin-right: -6px; }
+/* inside the stage the ticket scales with the art, so it fits at every width */
+.stage .ticket { gap: calc(var(--u) * 8); padding: calc(var(--u) * 16) calc(var(--u) * 18); border-radius: calc(var(--u) * 20); }
+.stage .ticket-status { font-size: calc(var(--u) * 11); }
+.stage .ticket-title { font-size: calc(var(--u) * 19); }
+.stage .ticket-meta { font-size: calc(var(--u) * 13); }
+.stage .ticket-faces img { width: calc(var(--u) * 22); height: calc(var(--u) * 22); }
+.stage .ticket .check { width: calc(var(--u) * 16); height: calc(var(--u) * 16); }
 .ticket-slot.is-on .ticket-faces img { animation: h-pop .3s both; }
 .ticket-faces img:nth-child(2) { animation-delay: .15s !important; } .ticket-faces img:nth-child(3) { animation-delay: .3s !important; } .ticket-faces img:nth-child(4) { animation-delay: .45s !important; } .ticket-faces img:nth-child(5) { animation-delay: .6s !important; } .ticket-faces img:nth-child(6) { animation-delay: .75s !important; }
 .check circle { fill: #2fbf85; } .check path { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
