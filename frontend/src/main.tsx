@@ -16,6 +16,8 @@ import Enquiries, { type Enquiry } from "./Enquiries";
 import CheckIn from "./CheckIn";
 import Home from "./Home";
 import Intro from "./Intro";
+import Lobby from "./Lobby";
+import { CRITTERS, type CritterId } from "./Critters";
 import Voice, { type Peer } from "./Voice";
 import TopBar, { type View } from "./TopBar";
 import Pet, { type AiState } from "./Pet";
@@ -40,13 +42,6 @@ const webgl =
   })();
 
 // Only trips has a backend today; the rest show the direction and stay disabled.
-const USES: [string, boolean][] = [
-  ["Trips", true],
-  ["Events", false],
-  ["Birthdays", false],
-  ["Parties", false],
-  ["Weddings", false],
-];
 
 type Member = {
   id: string;
@@ -84,6 +79,10 @@ function App() {
   const [user, setUser] = useState<User | null>(null),
     [room, setRoom] = useState<Room | null>(null);
   const [name, setName] = useState(localStorage.getItem("samepage:name") || "");
+  const [avatar, setAvatar] = useState<CritterId>(() => {
+    const saved = localStorage.getItem("samepage:avatar");
+    return CRITTERS.find((c) => c.id === saved)?.id ?? "panda";
+  });
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [connected, setConnected] = useState(false);
@@ -397,73 +396,27 @@ function App() {
       ) : !inRoom && intro ? (
         <Intro onDone={endIntro} />
       ) : !inRoom ? (
-        <main className="lobby">
-          {scene}
-          <div className="lobby-card">
-            <p className="eyebrow">SAMEPAGE / VOICE-FIRST GROUP DECISIONS</p>
-            <h1 className="display">Decide together, out loud</h1>
-            <p className="lede">
-              Big group plans mean many people, many needs and hard limits. Just talk it through.
-              Pip, the room's AI, listens to everyone who opts in, weighs every budget, preference
-              and constraint, and helps the whole group land on a decision everyone says yes to.
-            </p>
-            {!roomId && (
-              <ul className="uses" aria-label="What you can decide">
-                {USES.map(([label, live]) => (
-                  <li key={label}>
-                    {live ? (
-                      <button
-                        type="button"
-                        className="use use-live"
-                        onClick={() => nameInput.current?.focus()}
-                      >
-                        {label}
-                        <span className="chip use-tag">Start now</span>
-                      </button>
-                    ) : (
-                      <span className="use" aria-disabled="true">
-                        {label}
-                        <span className="chip use-tag">Coming soon</span>
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!auth ? (
+        <Lobby
+          name={name}
+          onName={setName}
+          avatar={avatar}
+          onAvatar={(id) => {
+            setAvatar(id);
+            localStorage.setItem("samepage:avatar", id);
+          }}
+          joining={Boolean(roomId)}
+          ready={Boolean(user) && !busy}
+          status={
+            !auth ? (
               <p role="alert">Configure VITE_FIREBASE_CONFIG to enable Firebase sign-in.</p>
             ) : !user ? (
               <p className="fine">Signing in…</p>
-            ) : null}
-            <form
-              className="glass join-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void enter();
-              }}
-            >
-              <label>
-                Your display name
-                <input
-                  ref={nameInput}
-                  required
-                  maxLength={35}
-                  value={name}
-                  placeholder="Asha"
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <button className="btn-teal btn-big" disabled={!user || busy}>
-                {roomId ? "Join room" : "Create room"}
-              </button>
-              {roomId && (
-                <button type="button" className="btn-link" onClick={() => goHome()}>
-                  Create a new room instead
-                </button>
-              )}
-            </form>
-          </div>
-        </main>
+            ) : null
+          }
+          nameInput={nameInput}
+          onSubmit={() => void enter()}
+          onNewRoom={() => goHome()}
+        />
       ) : (
         <>
           <TopBar
