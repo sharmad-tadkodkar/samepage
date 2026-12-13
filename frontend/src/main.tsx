@@ -107,7 +107,7 @@ function App() {
   const [seenJob, setSeenJob] = useState<string>();
   const wasJoined = useRef(false);
   const nameInput = useRef<HTMLInputElement>(null);
-  const [home, setHome] = useState(!roomId); // invite links skip the intro
+  const [home, setHome] = useState(!roomId); // invite links skip the homepage
   const leaveHome = useCallback(() => setHome(false), []);
   const still = useReducedMotion();
   const acceptRoom = (next: Room) =>

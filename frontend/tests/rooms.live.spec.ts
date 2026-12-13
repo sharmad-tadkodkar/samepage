@@ -10,7 +10,7 @@ test("real Firebase rooms: invite, two users, refresh, consent, leave and rejoin
     bob = await b.newPage();
   try {
     await alice.goto("/");
-    await alice.getByRole("button", { name: "Start deciding" }).click();
+    await alice.getByRole("button", { name: /Start a room/ }).click();
     await alice.getByLabel("Your display name").fill("Alice");
     await expect(
       alice.getByRole("button", { name: "Create room" }),

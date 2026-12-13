@@ -324,17 +324,27 @@ details[open] > .fold { margin-bottom: 0; }
   .notes-side { position: static; }
 }
 
-/* Home: plan view of a round table */
-.home { position: relative; z-index: 2; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: clamp(20px, 4vw, 60px); padding: 6vh clamp(20px, 6vw, 80px); cursor: pointer; }
-.table-plan { width: 100%; max-width: 560px; justify-self: center; overflow: visible; }
-.table-top { fill: var(--sun); }
-.table-rim { fill: none; stroke: var(--amber); stroke-width: 4; }
-.scribble { fill: var(--sun-ink); font-size: 13px; font-style: italic; font-weight: 500; }
-.scribble-line { fill: none; stroke: var(--coral); stroke-width: 2; stroke-linecap: round; }
-.seat ellipse { fill: var(--night-3); }
-.seat .head { fill: var(--lilac); }
-.seat-1 .head { fill: var(--teal); }
-.seat-2 .head { fill: var(--coral); }
-.seat-3 .head { fill: var(--amber); }
-.home-copy .btn-big { margin-top: 28px; }
-@media (max-width: 760px) { .home { grid-template-columns: 1fr; text-align: center; } }
+/* Home: scattered chats converging on Pip */
+.home { position: relative; z-index: 2; min-height: 100vh; display: grid; grid-template-columns: minmax(280px, 0.8fr) minmax(0, 1.4fr); align-items: center; gap: clamp(20px, 3vw, 48px); padding: 4vh clamp(20px, 5vw, 72px); }
+.home-cta { width: auto; margin-top: 28px; padding-inline: 28px; }
+.home-art { width: 100%; overflow: visible; }
+.home-art .link { fill: none; stroke: #a48bff; stroke-width: 3; stroke-dasharray: 10 8; opacity: 0.7; animation: flow 1.6s linear infinite; }
+.home-art .cord, .home-art .steam, .home-art .leaf { fill: none; stroke: #26215c; stroke-width: 3; stroke-linecap: round; }
+.home-art .steam { stroke: #ffffffaa; }
+.home-art .leaf { stroke: #3c7a5a; stroke-width: 6; }
+.bubble-text { font-size: 17px; font-weight: 600; fill: #26215c; }
+.wave { fill: none; stroke: #fff; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; animation: pulse 1.4s ease-in-out infinite; transform-origin: center; }
+.orb-glow { animation: glow 2.8s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+.bubble { animation: pop 8s ease-in-out infinite both; transform-box: fill-box; }
+.bob { animation: bob 3.2s ease-in-out infinite; }
+.chip-float { animation: float 4s ease-in-out infinite; }
+.typing { animation: blink 1.2s ease-in-out infinite; }
+@keyframes flow { to { stroke-dashoffset: -36; } }
+@keyframes pulse { 50% { transform: scaleY(0.55); } }
+@keyframes glow { 50% { transform: scale(1.12); opacity: 0.75; } }
+@keyframes pop { 0%, 4% { opacity: 0; translate: 0 8px; } 10%, 75% { opacity: 1; translate: 0 0; } 85%, 100% { opacity: 0; translate: 0 -6px; } }
+@keyframes bob { 50% { translate: 0 -3px; } }
+@keyframes float { 50% { translate: 0 -8px; } }
+@keyframes blink { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .home-art * { animation: none !important; } }
+@media (max-width: 860px) { .home { grid-template-columns: 1fr; } }

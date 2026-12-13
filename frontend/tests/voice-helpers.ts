@@ -85,7 +85,7 @@ export async function participant(
   const context = await voiceBrowser(file, browsers);
   const page = await context.newPage();
   await page.goto(invite ?? "/");
-  if (!invite) await page.getByRole("button", { name: "Start deciding" }).click();
+  if (!invite) await page.getByRole("button", { name: /Start a room/ }).click();
   await page.getByLabel("Your display name").fill(name);
   await page
     .getByRole("button", {
