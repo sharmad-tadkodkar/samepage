@@ -8,7 +8,8 @@ export default defineConfig({
   testDir: "./tests",
   timeout: 45_000,
   workers: 1,
-  use: { baseURL: BASE_URL, trace: "off", screenshot: "off", video: "off" },
+  // Reduced motion skips the Pip intro and the 3D scene, so tests reach the lobby at once.
+  use: { baseURL: BASE_URL, trace: "off", screenshot: "off", video: "off", reducedMotion: "reduce" },
   // A deployed target needs no local servers.
   webServer: DEPLOYED ? [] : [
     {
