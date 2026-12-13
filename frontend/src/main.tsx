@@ -36,6 +36,15 @@ const webgl =
     }
   })();
 
+// Only trips has a backend today; the rest show the direction and stay disabled.
+const USES: [string, boolean][] = [
+  ["Trips", true],
+  ["Events", false],
+  ["Birthdays", false],
+  ["Parties", false],
+  ["Weddings", false],
+];
+
 type Member = {
   id: string;
   name: string;
@@ -96,6 +105,7 @@ function App() {
   const [planNudge, setPlanNudge] = useState(false);
   const [seenJob, setSeenJob] = useState<string>();
   const wasJoined = useRef(false);
+  const nameInput = useRef<HTMLInputElement>(null);
   const still = useReducedMotion();
   const acceptRoom = (next: Room) =>
     setRoom((previous) =>
@@ -349,12 +359,36 @@ function App() {
         <main className="lobby">
           {scene}
           <div className="lobby-card">
-            <p className="eyebrow">SAMEPAGE / ROOMS</p>
-            <h1 className="display">A shared place to decide</h1>
+            <p className="eyebrow">SAMEPAGE / VOICE-FIRST GROUP DECISIONS</p>
+            <h1 className="display">Decide together, out loud</h1>
             <p className="lede">
-              Talk it through together. Pip, the room's AI, listens to those who opt in and
-              keeps track of what the group actually agreed.
+              Big group plans mean many people, many needs and hard limits. Just talk it through.
+              Pip, the room's AI, listens to everyone who opts in, weighs every budget, preference
+              and constraint, and helps the whole group land on a decision everyone says yes to.
             </p>
+            {!roomId && (
+              <ul className="uses" aria-label="What you can decide">
+                {USES.map(([label, live]) => (
+                  <li key={label}>
+                    {live ? (
+                      <button
+                        type="button"
+                        className="use use-live"
+                        onClick={() => nameInput.current?.focus()}
+                      >
+                        {label}
+                        <span className="chip use-tag">Start now</span>
+                      </button>
+                    ) : (
+                      <span className="use" aria-disabled="true">
+                        {label}
+                        <span className="chip use-tag">Coming soon</span>
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             {!auth ? (
               <p role="alert">Configure VITE_FIREBASE_CONFIG to enable Firebase sign-in.</p>
             ) : !user ? (
@@ -370,6 +404,7 @@ function App() {
               <label>
                 Your display name
                 <input
+                  ref={nameInput}
                   required
                   maxLength={35}
                   value={name}

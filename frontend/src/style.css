@@ -81,6 +81,11 @@ input::placeholder { color: currentColor; opacity: 0.45; }
 .lobby { position: relative; min-height: 100vh; display: grid; align-items: center; padding: 6vh clamp(20px, 6vw, 80px); }
 .lobby-card { position: relative; z-index: 2; max-width: 520px; }
 .join-form { margin-top: 28px; padding: 20px; border-radius: 24px; }
+.uses { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; padding: 0; }
+.use { display: inline-flex; align-items: center; gap: 8px; padding: 10px 12px 10px 16px; border-radius: 999px; font-weight: 550; background: var(--glass); border: 1px solid var(--glass-line); color: var(--ink-2); }
+.use-live { background: var(--teal); color: var(--teal-ink); border-color: transparent; }
+.use-tag { padding: 2px 8px; font-size: 0.7rem; background: rgba(255, 255, 255, 0.12); }
+.use-live .use-tag { background: rgba(4, 52, 44, 0.15); }
 
 /* Top bar */
 .topbar { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 12px clamp(12px, 3vw, 28px); }
