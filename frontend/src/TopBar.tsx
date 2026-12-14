@@ -36,7 +36,7 @@ export default function TopBar({
   pipOn: boolean;
   pipMode: "conversational" | "asked";
   onPipMode?: (mode: "conversational" | "asked") => void; // host only
-  hearing: string[];
+  hearing?: string[]; // who Pip hears; undefined when this browser cannot know (not in voice, Pip not joined)
   onConsent: (consent: boolean) => void;
   connected: boolean;
   members: Member[];
@@ -62,7 +62,7 @@ export default function TopBar({
   const toggle = (panel: "invite" | "people" | "pip") => setOpen(open === panel ? null : panel);
   const online = members.filter((m) => m.online);
   const me = members.find((m) => m.id === uid);
-  const heard = (m: Member) => hearing.includes(m.id);
+  const heard = (m: Member) => Boolean(hearing?.includes(m.id));
   return (
     <header className="topbar">
       <span className="brand">samepage</span>
@@ -101,8 +101,10 @@ export default function TopBar({
               onClick={() => toggle("pip")}
             >
               <span className="dot rec" aria-hidden="true" />
-              Pip on · hears {members.filter((m) => m.active && heard(m)).length} of{" "}
-              {online.length}
+              Pip on ·{" "}
+              {hearing
+                ? `hears ${members.filter((m) => m.active && heard(m)).length} of ${online.length}`
+                : `${online.filter((m) => m.consent).length} of ${online.length} opted in`}
             </button>
             {open === "pip" && (
               <div className="popover">

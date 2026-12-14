@@ -1,5 +1,5 @@
-import { useMemo, useRef } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import type { Group, Mesh, MeshBasicMaterial } from "three";
 import { tone } from "./ui";
@@ -7,6 +7,17 @@ import { tone } from "./ui";
 export type Budget = "none" | "pending" | "confirmed" | "conflict";
 const TONE_HEX = { coral: "#F0997B", amber: "#FAC775", teal: "#5DCAA5", lilac: "#CECBF6" };
 const RING = { none: "#534AB7", pending: "#FAC775", confirmed: "#5DCAA5", conflict: "#F0997B" };
+
+// The camera's fov is vertical, so a narrow canvas crops the orbit ring (radius 1.75) at its sides.
+// Pull the camera back until 2 world units fit either side of the centre.
+function Fit() {
+  const { camera, size } = useThree();
+  useEffect(() => {
+    camera.position.z = Math.max(4.6, 2 / (Math.tan(Math.PI / 9) * (size.width / size.height)));
+    camera.updateProjectionMatrix();
+  }, [camera, size]);
+  return null;
+}
 
 function Globe() {
   const ref = useRef<Group>(null);
@@ -123,6 +134,7 @@ export default function Scene({
       camera={{ position: [0, 0, 4.6], fov: 40 }}
       gl={{ alpha: true, antialias: true, powerPreference: "low-power" }}
     >
+      <Fit />
       <Globe />
       {destinations.map((label, i) => (
         <Moon key={label + i} label={label} index={i} />

@@ -21,6 +21,7 @@ from pydantic import Field
 
 import integrations
 import orchestrator
+import private
 import telemetry
 import usage
 from decision_board import Board, Constraint, Input, Preference, Revision
@@ -115,6 +116,18 @@ def confirmed_budget(data: dict) -> int | None:
     )
 
 
+def search_limit(data: dict, budget: int) -> int:
+    """The group budget, lowered to the tightest private ceiling of active members.
+    Hidden: it never reaches a browser, or one person's limit would show."""
+    ceilings = [
+        i["budget_ceiling_inr"]
+        for p in private.active_private(data)
+        for i in p["items"]
+        if i["status"] == "saved" and i["kind"] == "budget_ceiling_inr"
+    ]
+    return min([budget, *ceilings])
+
+
 def supersede(plan: dict) -> None:
     proposal, action = plan["proposal"], plan["action"]
     if proposal and proposal["status"] != "superseded":
@@ -180,6 +193,7 @@ def apply(
                 "id": uuid4().hex,
                 "intent_version": plan["intent_version"],
                 "budget_per_person_inr": budget,
+                "limit_inr": search_limit(data, budget),
                 "destinations": destinations,
                 "status": "queued",
                 "requested_by": uid,
@@ -313,18 +327,23 @@ def claim(data: dict, job_id: str, now: float) -> dict | None:
     return None
 
 
-def rank(budget: int, destinations: list[str], items: list[dict]) -> dict:
+def rank(
+    budget: int, destinations: list[str], items: list[dict], limit: int | None = None
+) -> dict:
     """Deterministic hard-constraint filter; options matching higher-ranked
-    preferences (destinations is ordered first choices first) come first."""
+    preferences (destinations is ordered first choices first) come first.
+    Items within the budget but above a private `limit` are dropped unlisted:
+    listing them would reveal the limit."""
+    limit = min(budget, limit or budget)
     wanted = [d.casefold() for d in destinations]
     options, excluded = [], []
     for item in items:
         place = item["destination"].casefold()
         order = next((n for n, w in enumerate(wanted) if w in place), len(wanted))
         option = item | {"matches_preference": order < len(wanted), "_order": order}
-        if item["cost_per_person_inr"] <= budget:
+        if item["cost_per_person_inr"] <= limit:
             options.append(option)
-        else:
+        elif item["cost_per_person_inr"] > budget:
             excluded.append(
                 option | {"over_by_inr": item["cost_per_person_inr"] - budget}
             )
@@ -333,7 +352,9 @@ def rank(budget: int, destinations: list[str], items: list[dict]) -> dict:
     return {"options": options[:3], "excluded": excluded[:3]}
 
 
-def sample(budget: int, destinations: list[str], note: str = "") -> dict:
+def sample(
+    budget: int, destinations: list[str], note: str = "", limit: int | None = None
+) -> dict:
     items = [
         {
             "id": item_id,
@@ -345,7 +366,7 @@ def sample(budget: int, destinations: list[str], note: str = "") -> dict:
         }
         for item_id, name, destination, nights, cost in INVENTORY
     ]
-    return rank(budget, destinations, items) | {
+    return rank(budget, destinations, items, limit) | {
         "source": {"kind": "sample", "label": SOURCE, "note": note}
     }
 
@@ -354,17 +375,19 @@ class JobError(Exception):
     """Failure with a message safe to show the room."""
 
 
-def research(budget: int, destinations: list[str]) -> dict:
+def research(budget: int, destinations: list[str], limit: int | None = None) -> dict:
     """Grounded web research when configured, else the labelled sample inventory.
     Web results reach the room only after Model Armor screening."""
     if not integrations.research_enabled():
-        return sample(budget, destinations)
+        return sample(budget, destinations, limit=limit)
     started = time.monotonic()
     try:
-        found = orchestrator.research(budget, destinations)
+        found = orchestrator.research(min(budget, limit or budget), destinations)
     except Exception:  # noqa: BLE001 - model/grounding error: keep a working demo
         log.exception("Web research failed; using sample inventory")
-        return sample(budget, destinations, "Web research unavailable; sample shown.")
+        return sample(
+            budget, destinations, "Web research unavailable; sample shown.", limit
+        )
     try:
         integrations.screen_each(
             [t for c in found["candidates"] for t in (c["name"], c["destination"])]
@@ -389,7 +412,7 @@ def research(budget: int, destinations: list[str]) -> dict:
         c | {"id": f"web-{'abcdefgh'[i]}", "evidence": integrations.WEB_EVIDENCE}
         for i, c in enumerate(found["candidates"][:8])
     ]
-    return rank(budget, destinations, items) | {
+    return rank(budget, destinations, items, limit) | {
         "source": {
             "kind": "web",
             "label": integrations.WEB_EVIDENCE,
@@ -461,7 +484,9 @@ def _run(room_id: str, job_id: str, transact: Callable, delay: float) -> None:
         if not job:
             return
         time.sleep(delay)
-        found = research(job["budget_per_person_inr"], job["destinations"])
+        found = research(
+            job["budget_per_person_inr"], job["destinations"], job.get("limit_inr")
+        )
         status = transact(room_id, lambda d: commit(d, job_id, found, time.time()))
         telemetry.event(
             log,
@@ -610,7 +635,7 @@ def snapshot(raw: dict | None, now: float | None = None) -> dict:
     return {
         "intent_version": plan["intent_version"],
         "jobs": [
-            {k: v for k, v in job.items() if k != "deadline"} for job in jobs[::-1][:5]
+            {k: v for k, v in job.items() if k not in ("deadline", "limit_inr")} for job in jobs[::-1][:5]
         ],
         "active_job": {"id": active["id"], "status": active["status"]}
         if active
