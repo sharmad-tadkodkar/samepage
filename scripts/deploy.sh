@@ -23,9 +23,10 @@ REGION=$(env_value CLOUD_RUN_REGION)
 REGION=${REGION:-us-central1}
 CALENDAR_SA=$(env_value CALENDAR_SERVICE_ACCOUNT)
 REPO=samepage
-SERVICE=samepage
-POOL=samepage-worker
-IMAGE=$REGION-docker.pkg.dev/$PROJECT/$REPO/samepage
+SERVICE=samepage-v2  # version-2 branch: never the evaluation service (samepage)
+POOL=samepage-v2-worker
+DATABASE=samepage-v2 # Firestore; must match FIRESTORE_DATABASE in room_api.py
+IMAGE=$REGION-docker.pkg.dev/$PROJECT/$REPO/samepage-v2
 API_SA=samepage-api@$PROJECT.iam.gserviceaccount.com
 WORKER_SA=samepage-worker@$PROJECT.iam.gserviceaccount.com
 SECRETS=LIVEKIT_API_KEY=samepage-livekit-api-key:latest,LIVEKIT_API_SECRET=samepage-livekit-api-secret:latest
@@ -57,9 +58,11 @@ setup() {
   g services enable run.googleapis.com artifactregistry.googleapis.com \
     cloudbuild.googleapis.com secretmanager.googleapis.com \
     speech.googleapis.com texttospeech.googleapis.com
+  g firestore databases describe --database="$DATABASE" >/dev/null 2>&1 ||
+    g firestore databases create --database="$DATABASE" --location="$REGION" --type=firestore-native
   # Pip's notes expire 30 days after they are written (expire_at on each document).
   for group in lines summaries; do
-    g firestore fields ttls update expire_at --collection-group="$group" --enable-ttl --async
+    g firestore fields ttls update expire_at --database="$DATABASE" --collection-group="$group" --enable-ttl --async
   done
   g artifacts repositories describe "$REPO" --location="$REGION" >/dev/null 2>&1 ||
     g artifacts repositories create "$REPO" --repository-format=docker --location="$REGION"

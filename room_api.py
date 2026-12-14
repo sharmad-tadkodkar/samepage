@@ -32,6 +32,7 @@ from decision_board import apply as apply_board
 from decision_board import snapshot as board_snapshot
 
 router = APIRouter(prefix="/api/v1")
+FIRESTORE_DATABASE = "samepage-v2"  # also in scripts/deploy.sh
 
 
 @lru_cache
@@ -46,7 +47,8 @@ def firebase_app():
 
 @lru_cache
 def database():
-    return firestore.client(app=firebase_app())
+    # version-2 branch: never the evaluation instance's (default) database.
+    return firestore.client(app=firebase_app(), database_id=FIRESTORE_DATABASE)
 
 
 def identity(authorization: Annotated[str | None, Header()] = None) -> str:

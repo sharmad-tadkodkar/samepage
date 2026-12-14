@@ -7,6 +7,12 @@ integrations, tests and known limitations.
 
 One image, two Cloud Run resources in `us-central1`:
 
+> **version-2 branch:** deploys to `samepage-v2` / `samepage-v2-worker`, the Firestore
+> database `samepage-v2` and LiveKit agent `samepage-facilitator-v2`, so it never
+> touches the evaluation instance (`samepage`, `(default)` database). It still
+> shares the Google Cloud project, Firebase sign-in, LiveKit project, calendar and
+> mailbox. Never merge this branch into `main` before the evaluation ends.
+
 - **`samepage` service:** the built frontend and the FastAPI API on one origin (no
   CORS). Public URL; every API call still needs Firebase sign-in and room
   membership. CPU stays allocated while an instance exists, because research and
