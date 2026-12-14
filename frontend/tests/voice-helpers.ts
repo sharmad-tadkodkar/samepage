@@ -41,7 +41,7 @@ export async function joinVoice(page: Page) {
 export async function turnOnPip(page: Page) {
   await page.getByLabel("Pip on for this room").click();
   await page.getByRole("button", { name: "Turn on Pip", exact: true }).click();
-  await expect(page.getByRole("button", { name: /^Pip on · hears/ })).toBeVisible({
+  await expect(page.getByRole("button", { name: /^Pip on · / })).toBeVisible({
     timeout: 15000,
   });
 }

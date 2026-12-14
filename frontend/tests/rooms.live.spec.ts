@@ -48,7 +48,7 @@ test("real Firebase rooms: invite, two users, refresh, consent, leave and rejoin
     await expect(
       bob.getByLabel("Let Pip hear me"),
     ).toBeChecked();
-    await expect(bob.locator("li")).toHaveCount(2);
+    await expect(bob.locator(".people li")).toHaveCount(2);
     await bob.getByRole("button", { name: "Leave room" }).click();
     await expect(alice.getByText(/Bob · member · left/)).toBeVisible({
       timeout: 20000,
@@ -58,7 +58,7 @@ test("real Firebase rooms: invite, two users, refresh, consent, leave and rejoin
       timeout: 20000,
     });
     await openPeople(bob);
-    await expect(bob.locator("li")).toHaveCount(2);
+    await expect(bob.locator(".people li")).toHaveCount(2);
     await expect(
       bob.getByLabel("Let Pip hear me"),
     ).not.toBeChecked();

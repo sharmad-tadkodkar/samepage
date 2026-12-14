@@ -13,6 +13,12 @@ const guess = (line: string) => 900 + line.split(" ").length * 330; // speaking 
 const FACES = ["desk", "bed", "kitchen", "train", "sofa", "rooftop"];
 const INK = "#26215C";
 
+// One audio element for every line. Safari only lets an element play later if it was started inside a
+// click, so leaveHome (the click) calls unlockVoice with a silent clip before the intro opens.
+const voice = new Audio();
+const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+export const unlockVoice = () => { voice.src = SILENCE; voice.play().catch(() => {}); };
+
 function Pip({ phase }: { phase: number }) {
   return (
     <svg className="pip-svg" viewBox="0 0 240 250" aria-hidden="true">
@@ -47,13 +53,13 @@ export default function Intro({ onDone }: { onDone: () => void }) {
   const [phase, setPhase] = useState(-1);
   const [talking, setTalking] = useState(false);
   const [muted, setMuted] = useState(false);
-  const clip = useRef<HTMLAudioElement | null>(null);
   const mutedRef = useRef(false);
 
   useEffect(() => {
     const timers: number[] = [];
     const later = (fn: () => void, ms: number) => timers.push(window.setTimeout(fn, ms));
-    const clips = LINES.map((_, i) => Object.assign(new Audio(`/api/v1/intro-voice/${i}`), { preload: "auto" }));
+    const url = (i: number) => `/api/v1/intro-voice/${i}`;
+    LINES.forEach((_, i) => fetch(url(i)).catch(() => {})); // warm the HTTP cache so each line starts at once
     const say = (i: number) => {
       if (i === LINES.length) return onDone();
       let said = false;
@@ -63,13 +69,13 @@ export default function Intro({ onDone }: { onDone: () => void }) {
         setTalking(false);
         later(() => say(i + 1), PAUSE[i]);
       };
-      const audio = (clip.current = clips[i]);
-      audio.muted = mutedRef.current; // muted audio still plays, so it keeps the pace
-      audio.onended = done;
+      voice.src = url(i);
+      voice.muted = mutedRef.current; // muted audio still plays, so it keeps the pace
+      voice.onended = done;
       setPhase(i);
       setTalking(true);
       // No voice (blocked autoplay, no backend): fall back to the caption alone.
-      audio.play().catch(() => later(done, guess(LINES[i])));
+      voice.play().catch(() => later(done, guess(LINES[i])));
       later(done, guess(LINES[i]) + 5000); // a stalled clip must not hold the intro
     };
     later(() => say(0), ARRIVE);
@@ -77,7 +83,8 @@ export default function Intro({ onDone }: { onDone: () => void }) {
     addEventListener("keydown", key);
     return () => {
       timers.forEach(clearTimeout);
-      clips.forEach((a) => { a.onended = null; a.pause(); });
+      voice.onended = null;
+      voice.pause();
       removeEventListener("keydown", key);
     };
   }, [onDone]);
@@ -85,7 +92,7 @@ export default function Intro({ onDone }: { onDone: () => void }) {
   const mute = (e: MouseEvent) => {
     e.stopPropagation();
     mutedRef.current = !muted;
-    if (clip.current) clip.current.muted = !muted;
+    voice.muted = !muted;
     setMuted(!muted);
   };
 

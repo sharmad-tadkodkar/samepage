@@ -15,7 +15,7 @@ import Planning, { type Plan, type PrivateView } from "./Planning";
 import Enquiries, { type Enquiry } from "./Enquiries";
 import CheckIn from "./CheckIn";
 import Home from "./Home";
-import Intro from "./Intro";
+import Intro, { unlockVoice } from "./Intro";
 import Lobby from "./Lobby";
 import { CRITTERS, type CritterId } from "./Critters";
 import Voice, { type Peer } from "./Voice";
@@ -113,7 +113,7 @@ function App() {
   const [home, setHome] = useState(!roomId); // invite links skip the homepage
   const still = useReducedMotion();
   const [intro, setIntro] = useState(false);
-  const leaveHome = useCallback(() => { setHome(false); setIntro(!still); }, [still]);
+  const leaveHome = useCallback(() => { if (!still) unlockVoice(); setHome(false); setIntro(!still); }, [still]);
   const endIntro = useCallback(() => setIntro(false), []);
   const acceptRoom = (next: Room) =>
     setRoom((previous) =>
@@ -425,7 +425,7 @@ function App() {
             pipOn={pipOn}
             pipMode={room.pip?.mode ?? "conversational"}
             onPipMode={host ? (mode) => void setPipMode(mode) : undefined}
-            hearing={ai?.hearing ?? []}
+            hearing={ai && ai.state !== "off" ? ai.hearing : undefined}
             onConsent={(consent) => void setConsent(consent)}
             connected={connected}
             members={room.members}

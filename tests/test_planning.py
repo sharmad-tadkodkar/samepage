@@ -122,6 +122,32 @@ def test_late_result_cannot_replace_the_current_proposal(plan, state):
     assert {j["id"]: j["status"] for j in snapshot["jobs"]}[old] == "stale"
 
 
+def test_private_ceiling_limits_research_without_revealing_it(plan, state):
+    post, ok, confirm_budget, research, run, runner = plan
+    confirm_budget(60000)
+    state["private"] = {
+        "bob": {
+            "items": [
+                {
+                    "status": "saved",
+                    "kind": "budget_ceiling_inr",
+                    "budget_ceiling_inr": 30000,
+                    "share": "private",
+                    "text": "Bob can spend 30000 at most",
+                }
+            ],
+            "turns": [],
+        }
+    }
+    proposal = run(research())["proposal"]
+    assert proposal["budget_per_person_inr"] == 60000  # the group's number
+    assert {o["destination"] for o in proposal["options"]} == {"Rishikesh", "Jaipur"}
+    # Goa (32,000) to Bali (58,000) fit the group budget: dropped, not listed
+    assert all(o["cost_per_person_inr"] > 60000 for o in proposal["excluded"])
+    public = rooms.public("room-one", state)
+    assert "limit_inr" not in str(public) and "30000" not in str(public)
+
+
 def test_unanimous_approval_revision_reset_and_action_preview(plan, state):
     post, ok, confirm_budget, research, run, runner = plan
     confirm_budget(45000)
