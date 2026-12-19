@@ -21,6 +21,7 @@ from livekit import api as livekit_api
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+import canvas
 import enquiry
 import integrations
 import planning
@@ -165,6 +166,7 @@ def public(room_id, data, viewer=None):
             if x["uid"] == viewer and now - x["at"] < SUGGESTION_TTL
         ],
         "board": board_snapshot(data.get("board")),
+        "canvas": canvas.snapshot(data.get("canvas")),
         "plan": planning.snapshot(data.get("plan")),
         "enquiries": enquiry.snapshot(data),
         # Unattributed counts only; private notes (data["private"]) never leave here.
@@ -253,6 +255,8 @@ def change(
             budget = planning.confirmed_budget(data)
             apply_board(data, uid, body, turn_id=turn_id, turn_active=turn_active)
             planning.sync_intent(data, budget)
+        elif action == "canvas":
+            canvas.apply(data, uid, body)
         elif action in {"plan", "enquiry"}:
             if turn_id and (
                 not data["members"][uid]["consent"]
@@ -287,8 +291,8 @@ def transact(fn, room_id, *args, **kwargs):
 def mutate(room_id, uid, action, body=None, **turn):
     """Member write; voice tools pass turn_id/turn_active for consent checks.
     Free text bound for shared room state is screened first (browser and voice)."""
-    text = [getattr(body, f, None) for f in ("destination", "title", "agenda")]
-    if action in {"board", "meta"} and any(text):
+    text = [getattr(body, f, None) for f in ("destination", "title", "agenda", "label")]
+    if action in {"board", "meta", "canvas"} and any(text):
         token = usage.ROOM.set(
             room_id
         )  # API requests have no room context of their own
@@ -388,6 +392,12 @@ def answer_suggestion(
 def edit_board(room_id: str, body: BoardAction, uid: User):
     get_room(room_id, uid)  # non-members never reach the scanner
     return mutate(room_id, uid, "board", body)
+
+
+@router.post("/rooms/{room_id}/canvas")
+def edit_canvas(room_id: str, body: canvas.CanvasAction, uid: User):
+    get_room(room_id, uid)  # non-members never reach the scanner
+    return mutate(room_id, uid, "canvas", body)
 
 
 def schedule_action(room_id: str, room: dict) -> None:

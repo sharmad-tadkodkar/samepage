@@ -39,7 +39,7 @@ import wake
 from agent_control import AGENT_ID, AGENT_NAME, authorize, lease
 from config import pip_settings
 from pip_agent import Pip
-from suggestions import Suggester
+from suggestions import Canvaser, Suggester
 
 load_dotenv(".env")
 log = logging.getLogger("samepage.agent")
@@ -201,6 +201,7 @@ class Controller:
         self.done = asyncio.Event()
         self.tasks: list[asyncio.Task] = []
         self.suggester = Suggester(self.room_id)
+        self.canvaser = Canvaser(self.room_id)
         self.stt = None
         self.pip: Pip | None = None
         self.turns: turns.Turns | None = None
@@ -251,6 +252,7 @@ class Controller:
         if self.epoch is not None and epoch != self.epoch:  # notes were deleted
             self.recent.clear()
             self.suggester.reset()
+            self.canvaser.reset()
             await self.load_recent()
         self.epoch = epoch
         self.apply_gate()
@@ -305,6 +307,7 @@ class Controller:
         if self.state == "listening" and self.asker == uid:
             await self.announce("on")
         self.suggester.add(saved)
+        self.canvaser.add(saved)
         self.turns.line(saved)
 
     def mode(self) -> str:
@@ -412,7 +415,8 @@ class Controller:
                     self.done.set()
 
     async def housekeeping(self) -> None:
-        """Suggestions every 10 s, summaries every 60 s, usage flush every 15 s."""
+        """Suggestions every 10 s, canvas every 15 s, summaries every 60 s, usage
+        flush every 15 s."""
         tick = 0
         while not self.done.is_set():
             await asyncio.sleep(5)
@@ -423,6 +427,7 @@ class Controller:
             if tick % 12 == 0:
                 jobs.append(lambda: memory.update_summaries(self.room_id))
             if tick % 3 == 0:
+                jobs.append(self.canvaser.check)
                 jobs.append(lambda: usage.flush(self.room_id))
             for job in jobs:
                 try:

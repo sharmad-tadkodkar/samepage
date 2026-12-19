@@ -11,6 +11,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import "@fontsource-variable/bricolage-grotesque";
 import DecisionBoard, { type Board } from "./DecisionBoard";
+import Canvas, { cardList, type CanvasState } from "./Canvas";
 import Planning, { type Plan, type PrivateView } from "./Planning";
 import Enquiries, { type Enquiry } from "./Enquiries";
 import CheckIn from "./CheckIn";
@@ -24,8 +25,8 @@ import Pet, { type AiState } from "./Pet";
 import Notes, { seconds, type Line } from "./Notes";
 import { Agenda, Heard, type Suggestion } from "./Heard";
 import type { Budget } from "./Scene";
-import { initials, tone } from "./ui";
-import { Consensus, GroupNeeds, Tracker } from "./Widgets";
+import { Icon, initials, tone } from "./ui";
+import { Consensus, GroupNeeds, Progress, Pulse } from "./Widgets";
 import "./style.css";
 
 const Scene = lazy(() => import("./Scene"));
@@ -63,6 +64,7 @@ type Room = {
   suggestions: Suggestion[];
   members: Member[];
   board: Board;
+  canvas: CanvasState;
   plan: Plan;
   enquiries: Enquiry[];
   private_checkins: PrivateView;
@@ -470,76 +472,94 @@ function App() {
                 transition={{ duration: 0.25 }}
               >
                 {scene}
-                <div className="room-grid">
-                <aside className="room-side">
-                  <Agenda
-                    key={`agenda-${room.title}-${room.agenda}`}
-                    title={room.title}
-                    agenda={room.agenda}
-                    host={host}
-                    save={async (title, agenda) => {
-                      try {
-                        acceptRoom(await api<Room>("/rooms/" + room.id + "/meta", { title, agenda }));
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : "Could not save the agenda.");
-                        throw e;
-                      }
-                    }}
-                  />
-                  <GroupNeeds view={room.private_checkins} />
-                </aside>
-                <div className="room-main">
-                  <Heard
-                    suggestions={room.suggestions ?? []}
-                    answer={async (id, accept) => {
-                      try {
-                        acceptRoom(
-                          await api<Room>("/rooms/" + room.id + "/suggestions/" + id, { accept }),
-                        );
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : "Could not update the board.");
-                      }
-                    }}
-                  />
-                {user && me?.active && voiceJoined ? (
-                  <DecisionBoard
-                    key={`board-${room.id}`}
-                    part="hero"
-                    board={room.board}
-                    members={room.members}
-                    uid={user.uid}
-                    owner={room.owner}
-                    update={async (body) =>
-                      acceptRoom(await api<Room>("/rooms/" + room.id + "/board", body))
-                    }
-                  />
-                ) : (
-                  <div className="gate">
-                    <div className="ghost-cards" aria-hidden="true">
-                      <span />
-                      <span />
-                      <span />
-                    </div>
-                    <div className="faces" aria-hidden="true">
-                      {room.members
-                        .filter((m) => m.online)
-                        .map((m) => (
-                          <span key={m.id} className={`avatar tone-${tone(m.id)}`}>
-                            {initials(m.name)}
-                          </span>
-                        ))}
-                    </div>
-                    <p className="display">
-                      {room.members.filter((m) => m.online).length} here, ready to decide
-                    </p>
-                    <p className="lede">Join voice to open the decision board.</p>
+                <div className="canvas-layout">
+                  <div className="canvas-main">
+                    <header className="canvas-head">
+                      <p className="eyebrow">Travel plan</p>
+                      <h1 className="canvas-title">{room.title}</h1>
+                      <p className="fine">
+                        <Icon name="people" /> {room.members.filter((m) => m.active).length} members
+                        {voiceJoined && peers.length > 1 && (
+                          <>
+                            {" · "}
+                            <span className="dot" aria-hidden="true" /> In discussion now
+                          </>
+                        )}
+                      </p>
+                    </header>
+                    <Heard
+                      suggestions={room.suggestions ?? []}
+                      answer={async (id, accept) => {
+                        try {
+                          acceptRoom(
+                            await api<Room>("/rooms/" + room.id + "/suggestions/" + id, { accept }),
+                          );
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : "Could not update the board.");
+                        }
+                      }}
+                    />
+                    {user && me?.active && voiceJoined ? (
+                      <Canvas
+                        key={`canvas-${room.id}`}
+                        board={room.board}
+                        canvas={room.canvas}
+                        plan={room.plan}
+                        members={room.members}
+                        uid={user.uid}
+                        owner={room.owner}
+                        pipOn={pipOn}
+                        ai={ai}
+                        updateBoard={async (body) =>
+                          acceptRoom(await api<Room>("/rooms/" + room.id + "/board", body))
+                        }
+                        updateCanvas={async (body) =>
+                          acceptRoom(await api<Room>("/rooms/" + room.id + "/canvas", body))
+                        }
+                      />
+                    ) : (
+                      <div className="gate">
+                        <div className="ghost-cards" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                        </div>
+                        <div className="faces" aria-hidden="true">
+                          {room.members
+                            .filter((m) => m.online)
+                            .map((m) => (
+                              <span key={m.id} className={`avatar tone-${tone(m.id)}`}>
+                                {initials(m.name)}
+                              </span>
+                            ))}
+                        </div>
+                        <p className="display">
+                          {room.members.filter((m) => m.online).length} here, ready to decide
+                        </p>
+                        <p className="lede">Join voice to open the decision canvas.</p>
+                      </div>
+                    )}
                   </div>
-                )}
-                </div>
-                <aside className="room-side">
-                  <Tracker board={room.board} plan={room.plan} />
-                  <Consensus board={room.board} />
-                </aside>
+                  <aside className="canvas-side" aria-label="Trip overview">
+                    <Progress cards={cardList(room.board, room.canvas, room.plan)} />
+                    <Pulse canvas={room.canvas} />
+                    <Consensus board={room.board} />
+                    <Agenda
+                      key={`agenda-${room.title}-${room.agenda}`}
+                      title={room.title}
+                      agenda={room.agenda}
+                      host={host}
+                      save={async (title, agenda) => {
+                        try {
+                          acceptRoom(await api<Room>("/rooms/" + room.id + "/meta", { title, agenda }));
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : "Could not save the agenda.");
+                          throw e;
+                        }
+                      }}
+                    />
+                    <GroupNeeds view={room.private_checkins} />
+                  </aside>
                 </div>
               </motion.main>
             ) : view === "notes" ? (
