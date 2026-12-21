@@ -170,7 +170,7 @@ export default function Home({ onNext }: { onNext: () => void }) {
   return (
     <div className="home">
       <nav className="home-nav">
-        <span className="logo"><i />samepage</span>
+        <span className="logo">samepage</span>
         <span className="home-links"><a href="#how">How it works</a><a href="#uses">Use cases</a></span>
         <button className="btn-ghost-pill" onClick={onNext}>Get started</button>
       </nav>
@@ -291,7 +291,7 @@ export default function Home({ onNext }: { onNext: () => void }) {
       </main>
 
       <footer className="home-foot">
-        <span className="logo"><i />samepage</span>
+        <span className="logo">samepage</span>
         <span>A shared place to decide.</span>
       </footer>
     </div>

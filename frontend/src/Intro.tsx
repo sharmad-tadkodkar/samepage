@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { PipFace, type Mood } from "./Canvas";
 
 // Pip says hello out loud between the homepage and the categories. ~13s, skippable.
 // Must match LINES in intro_voice.py, which speaks them in Pip's room voice.
@@ -11,37 +12,8 @@ const ARRIVE = 800; // ms before Pip first speaks
 const PAUSE = [1500, 1800, 2400]; // ms of quiet after each line, to read it
 const guess = (line: string) => 900 + line.split(" ").length * 330; // speaking time when there is no audio
 const FACES = ["desk", "bed", "kitchen", "train", "sofa", "rooftop"];
-const INK = "#26215C";
-
-function Pip({ phase }: { phase: number }) {
-  return (
-    <svg className="pip-svg" viewBox="0 0 240 250" aria-hidden="true">
-      <path className="pip-antenna" d="M120 66q-4-24 8-36" />
-      <ellipse className="pip-bulb" cx="131" cy="28" rx="11" ry="7" transform="rotate(-25 131 28)" />
-      {/* arms sit behind the body: the left one waves hello */}
-      <g className="pip-wave-arm"><path d="M52 150q-26-20-24-52" /><circle cx="28" cy="94" r="11" /></g>
-      <g><path d="M188 165q18 10 18 30" /><circle cx="206" cy="198" r="11" /></g>
-      <ellipse cx="120" cy="150" rx="80" ry="72" fill="#5DCAA5" />
-      <ellipse cx="96" cy="112" rx="22" ry="12" fill="#9FE1CB" opacity=".7" transform="rotate(-20 96 112)" />
-      <circle cx="74" cy="164" r="10" fill="#F0997B" opacity=".6" />
-      <circle cx="166" cy="164" r="10" fill="#F0997B" opacity=".6" />
-      <ellipse className="pip-eye" cx="94" cy="142" rx="10" ry="13" fill={INK} />
-      {phase === 2 ? (
-        <path className="pip-wink" d="M134 144q12-10 24 0" />
-      ) : (
-        <ellipse className="pip-eye" cx="146" cy="142" rx="10" ry="13" fill={INK} />
-      )}
-      <ellipse className="pip-mouth" cx="120" cy="178" rx="13" ry="9" fill={INK} />
-      {phase === 2 && (
-        <g className="pip-shh">
-          <circle cx="120" cy="204" r="17" />
-          <rect x="111" y="150" width="18" height="46" rx="9" />
-        </g>
-      )}
-      {phase === 2 && <path className="pip-spark" d="M184 96l4 10 10 4-10 4-4 10-4-10-10-4 10-4z" />}
-    </svg>
-  );
-}
+// One expression per line: hello smile, hand to chin while explaining, "shh" for the secrets.
+const MOODS: Mood[] = ["suggesting", "thinking", "secret"];
 
 export default function Intro({ onDone }: { onDone: () => void }) {
   const [phase, setPhase] = useState(-1);
@@ -98,7 +70,8 @@ export default function Intro({ onDone }: { onDone: () => void }) {
         <div className="intro-faces">
           {FACES.map((f, i) => <img key={f} src={`/home/${f}.webp`} alt="" style={{ "--a": `${i * 60}deg`, animationDelay: `${i * 0.12}s` } as CSSProperties} />)}
         </div>
-        <Pip phase={phase} />
+        <span className="intro-wash" />
+        <div className="intro-pip"><PipFace mood={MOODS[phase] ?? "listening"} /></div>
       </div>
       <p className="intro-line" key={phase} aria-live="polite">{LINES[phase] ?? ""}</p>
       <div className="intro-controls">

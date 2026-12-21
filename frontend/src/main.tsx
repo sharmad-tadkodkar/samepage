@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { initializeApp } from "firebase/app";
 import {
@@ -24,23 +24,9 @@ import TopBar, { type View } from "./TopBar";
 import Pet, { type AiState } from "./Pet";
 import Notes, { seconds, type Line } from "./Notes";
 import { Agenda, Heard, type Suggestion } from "./Heard";
-import type { Budget } from "./Scene";
 import { Icon, initials, tone } from "./ui";
 import { Consensus, GroupNeeds, Progress, Pulse } from "./Widgets";
 import "./style.css";
-
-const Scene = lazy(() => import("./Scene"));
-// shortcut: no WebGL under automation, so e2e audio timing is not competing with a software renderer.
-const webgl =
-  !navigator.webdriver &&
-  (() => {
-    try {
-      const canvas = document.createElement("canvas");
-      return Boolean(canvas.getContext("webgl2") || canvas.getContext("webgl"));
-    } catch {
-      return false;
-    }
-  })();
 
 // Only trips has a backend today; the rest show the direction and stay disabled.
 
@@ -330,30 +316,6 @@ function App() {
       ? 1
       : 0);
   const badge = waiting || (latestJob && latestJob !== seenJob && view !== "plan" ? "new" : 0);
-  const entries = room?.board.entries ?? [];
-  const budget: Budget = room?.board.conflicts.length
-    ? "conflict"
-    : entries.some((e) => e.kind === "constraint" && e.status === "confirmed")
-      ? "confirmed"
-      : entries.some((e) => e.kind === "constraint")
-        ? "pending"
-        : "none";
-  const scene =
-    webgl && !still ? (
-      <Suspense fallback={null}>
-        <div className="scene" aria-hidden="true">
-          <Scene
-            destinations={
-              voiceJoined
-                ? entries.flatMap((e) => (e.kind === "preference" ? [e.destination] : []))
-                : []
-            }
-            peers={voiceJoined ? peers : []}
-            budget={voiceJoined ? budget : "none"}
-          />
-        </div>
-      </Suspense>
-    ) : null;
   function leaveRoom() {
     setLeavingRoom(true);
     wasJoined.current = false;
@@ -385,6 +347,21 @@ function App() {
   return (
     <div className="app" data-view={inRoom ? view : "lobby"}>
       <div className="backdrop" aria-hidden="true" />
+      {/* Pen filters: noise bends straight CSS outlines into wavering ink. Separate R/G channels in sRGB keep thin lines unbroken. */}
+      <svg className="ink-defs" width="0" height="0" aria-hidden="true">
+        <filter id="wobble">
+          <feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="4" />
+          <feDisplacementMap in="SourceGraphic" scale="1.8" />
+        </filter>
+        <filter id="rough" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="1" seed="2" />
+          <feDisplacementMap in="SourceGraphic" scale="3" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+        <filter id="rough-2" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.016" numOctaves="1" seed="11" />
+          <feDisplacementMap in="SourceGraphic" scale="3.5" xChannelSelector="R" yChannelSelector="G" />
+        </filter>
+      </svg>
       {error && (
         <p role="alert" className="toast alert-toast">
           {error}
@@ -471,12 +448,17 @@ function App() {
                 exit={{ opacity: 0, x: -30 }}
                 transition={{ duration: 0.25 }}
               >
-                {scene}
                 <div className="canvas-layout">
                   <div className="canvas-main">
                     <header className="canvas-head">
                       <p className="eyebrow">Travel plan</p>
-                      <h1 className="canvas-title">{room.title}</h1>
+                      <h1 className="canvas-title">
+                        {room.title}
+                        <svg className="doodle title-plane" viewBox="0 0 96 40" aria-hidden="true">
+                          <path className="trail" d="M2 36c14-2 22-12 36-10 8 1 10-6 18-9" />
+                          <path d="M58 20L92 5 80 33 72 24zM72 24L92 5M72 24l-2 9 6-5" />
+                        </svg>
+                      </h1>
                       <p className="fine">
                         <Icon name="people" /> {room.members.filter((m) => m.active).length} members
                         {voiceJoined && peers.length > 1 && (
@@ -559,6 +541,12 @@ function App() {
                       }}
                     />
                     <GroupNeeds view={room.private_checkins} />
+                    <p className="fine credit">
+                      Uses HandDrawnFont by Jip van der Velde and Michel Elings —{" "}
+                      <a href="https://handdrawn.software" target="_blank" rel="noopener noreferrer">
+                        https://handdrawn.software
+                      </a>
+                    </p>
                   </aside>
                 </div>
               </motion.main>

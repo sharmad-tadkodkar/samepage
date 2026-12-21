@@ -83,3 +83,7 @@ scripts/deploy.sh worker-on  # start Pip before a session (worker-off afterwards
 - [Design decisions](docs/DECISIONS.md): the reasoning and measurements behind each choice
 - [Demo script](docs/DEMO.md): the narrated walkthrough, scene by scene
 - [Roadmap](ROADMAP.md): how the project was built, phase by phase
+
+## Credits
+
+The Room whiteboard uses Grug Hand. Uses HandDrawnFont by Jip van der Velde and Michel Elings — https://handdrawn.software (Apache 2.0 + Commons Clause; full licence in `frontend/public/fonts/GrugHand-LICENSE.txt`).

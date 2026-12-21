@@ -9,7 +9,7 @@ import { Icon } from "./ui";
 export type State = "discussing" | "shortlisted" | "awaiting" | "agreed";
 type TopicId = "dates" | "areas" | "activities" | "stay" | "food" | "transport" | "vibe" | "questions";
 type CardId = "destination" | "budget" | TopicId;
-type Option = { id: string; label: string; picked: boolean; mentions: number };
+type Option = { id: string; label: string; picked: boolean; mentions: number; url?: string };
 export type Topic = { category: TopicId; state: State; options: Option[]; at: number };
 export type CanvasState = { topics: Topic[]; active: { category: string; at: number } | null };
 type IconName = Parameters<typeof Icon>[0]["name"];
@@ -41,6 +41,13 @@ export const STATE_LABEL: Record<State, string> = {
   shortlisted: "Shortlisted",
   awaiting: "Awaiting approval",
   agreed: "Agreed",
+};
+// Small pen sketches for the two big cards; every other card gets the heading scribble from CSS.
+const DOODLES: Partial<Record<CardId, string>> = {
+  areas:
+    "M3 41c6-8 12-10 18-5 5-7 14-9 24 5M34.2 8.8c3-.2 5.2 2.2 5 5.2-.2 2.8-2.6 4.8-5.4 4.6-2.8-.2-4.6-2.6-4.4-5.2.2-2.6 2.2-4.6 5.2-4.4M34 3.6v2.2M42.4 13.8h2.2M40.6 6.8l1.6-1.6M8 17q2-2.2 4 0 2-2.2 4 0M14 44h4M26 45h7",
+  activities:
+    "M30 5l11 13-12.6 10.4L19 15.6zM30 5l-1.6 23.4M19 15.6l22 2.4M28.4 28.4c-2.4 4 2 6.4-.8 10.2-2.6 3.4.8 5.8-1.6 8.4M25.6 34l3.4 1.2M25.4 40.6l3.2 1",
 };
 const GLOW = 20; // seconds a card glows after Pip updates it
 
@@ -88,20 +95,80 @@ function useBoardGlow(board: Board) {
   return glow;
 }
 
-/** "Pip is listening…" above the canvas, with what it is updating. */
-function PipStrip({ pipOn, ai, updating }: { pipOn: boolean; ai: AiState | null; updating?: string }) {
-  const text = !pipOn
-    ? "Pip is off. The host can turn it on to build this canvas from your conversation."
-    : ai?.state === "speaking"
-      ? "Pip is answering the room…"
-      : ai?.state === "thinking"
-        ? "Pip is thinking…"
-        : updating
-          ? `Pip is updating ${updating}…`
-          : "Pip is listening and updating the canvas…";
+export type Mood = "listening" | "thinking" | "scribbling" | "suggesting" | "waiting" | "secret";
+// Pip is an egg-shaped pen doodle: dot eyes, one line or dot for a mouth; a hand to the chin while thinking.
+const MOUTH: Record<Mood, string> = {
+  listening: "M22.6 28.4q1.7.8 3.4 0",
+  thinking: "",
+  scribbling: "M22.4 28.6h3.2",
+  suggesting: "M21.2 27.2q3 3.4 6 0",
+  waiting: "M22.6 28.6h3",
+  secret: "", // a finger covers the lips
+};
+// One open outline: the fill closes it (so the hand hides the chin behind it), the stroke does not.
+const HAND =
+  "M11 44.6l3.2-4.2c-.4-1.2.2-2.4 0-3.6-.2-1.2-1.2-2-1.4-3.2-.2-.9.9-1.4 1.5-.6l1.8 2.8 6.6-4.2c1.1-.7 2.6-.2 2.4.9-.1.6-.7 1-1.4 1.4l-3.6 2.4c1 .1 1.2 1.3.2 1.6l-.6.1c.9.2.9 1.4-.1 1.6.4 1.4-.6 2.4-1.8 2.4-1 1.1-2.4 1.5-3.6 1.6l-1.8 3";
+
+/** Pip as a small pen-doodle face; the expression follows what Pip is doing. */
+export function PipFace({ mood }: { mood: Mood }) {
+  const eyeY = mood === "thinking" ? 17.8 : mood === "scribbling" ? 19.4 : 18.5;
   return (
-    <div className="pip-strip glass" role="status" data-on={pipOn}>
-      <Icon name="sparkle" />
+    <svg className="pip-face" data-mood={mood} viewBox="0 0 48 48" aria-hidden="true">
+      <path className="pip-head" d="M19 4.6C21.4 2.8 24 2 26.6 2.1c8 .5 14.4 8.5 14.2 18.3-.2 11-7.2 19.8-15.4 19.8C17 40.2 11 32 11 21.4c0-8 3-14.2 8.6-17M18.6 5.8l2.8-1.5" />
+      <path className="pip-sprout" d="M27.2 2.2c-.2-1.8.4-3.4 1.6-4.4M28.8-2.2c.6-1.8 2.6-2.6 3.6-1.4.8 1.2-1 2.6-3.6 1.4" />
+      {mood === "waiting" || mood === "secret" ? (
+        <path d="M19.4 18.6q1.1.9 2.2 0M28 18.8q1.1.9 2.2 0" />
+      ) : (
+        <g className="pip-eyes" stroke="none" fill="currentColor">
+          <circle cx="20.5" cy={eyeY} r="1.15" />
+          <circle cx="29.1" cy={eyeY + 0.3} r="1.15" />
+        </g>
+      )}
+      {mood === "thinking" ? (
+        <circle className="pip-lips" cx="24.1" cy="28.2" r="1.35" fill="currentColor" stroke="none" />
+      ) : (
+        <path className="pip-lips" d={MOUTH[mood]} />
+      )}
+      {mood === "thinking" && <path className="pip-hand" d={HAND} />}
+      {/* "shh": the same hand, raised so the finger rests over the lips */}
+      {mood === "secret" && <path className="pip-hand" d={HAND} transform="translate(-0.6 -4.4)" />}
+      {mood === "suggesting" && (
+        <g className="pip-blush" stroke="none">
+          <circle cx="16.4" cy="25.4" r="1.7" />
+          <circle cx="33.4" cy="25.6" r="1.7" />
+        </g>
+      )}
+      {mood === "scribbling" && <path className="pip-mark" d="M38.6 38.6l5.4-5.8 1.6 1.6-5.4 5.8-2.4.8z" />}
+    </svg>
+  );
+}
+
+/** "Pip is listening…" above the canvas, with what it is updating. */
+function PipStrip({
+  pipOn,
+  ai,
+  updating,
+  drawing,
+}: {
+  pipOn: boolean;
+  ai: AiState | null;
+  updating?: string;
+  drawing?: string;
+}) {
+  const [mood, text]: [Mood, string] = !pipOn
+    ? ["waiting", "Pip is off. The host can turn it on to build this canvas from your conversation."]
+    : ai?.state === "speaking"
+      ? ["suggesting", "Pip is answering the room…"]
+      : ai?.state === "thinking"
+        ? ["thinking", "Pip is thinking…"]
+        : drawing
+          ? ["scribbling", `Pip is drawing a new card: ${drawing}…`]
+          : updating
+            ? ["scribbling", `Pip is scribbling on ${updating}…`]
+            : ["listening", "Pip is listening and scribbling…"];
+  return (
+    <div className="pip-strip glass" role="status" data-on={pipOn} data-mood={mood}>
+      <PipFace mood={mood} />
       <span className="grow">{text}</span>
       {pipOn && (
         <span className="wave" aria-hidden="true">
@@ -151,7 +218,25 @@ function TopicBody({
   return (
     <>
       <div className="opts">
-        {shown.map((o) => (
+        {shown.map((o) =>
+          o.url ? (
+            <span key={o.id} className="opt opt-linked" data-picked={o.picked}>
+              <button
+                aria-pressed={o.picked}
+                aria-label={`Shortlist ${o.label}`}
+                disabled={busy || locked}
+                onClick={() => void run({ action: "pick", option_id: o.id, picked: !o.picked })}
+              >
+                <span className="tick" aria-hidden="true" />
+              </button>
+              <a href={o.url} target="_blank" rel="noopener noreferrer">
+                {o.label}
+                <span aria-hidden="true"> ↗</span>
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+              {o.mentions > 1 && <span className="count">{o.mentions}</span>}
+            </span>
+          ) : (
           <button
             key={o.id}
             className="opt"
@@ -164,7 +249,8 @@ function TopicBody({
             {o.label}
             {o.mentions > 1 && <span className="count">{o.mentions}</span>}
           </button>
-        ))}
+          ),
+        )}
         {options.length > limit && (
           <button className="btn-link" aria-expanded={all} onClick={() => setAll(!all)}>
             {all ? "Show less" : `+${options.length - limit} more`}
@@ -252,6 +338,21 @@ export default function Canvas({
     .sort((a, b) => b!.at - a!.at)[0]?.category;
   const list = cardList(board, canvas, plan);
   const host = uid === owner;
+  // A card that was not on the board a moment ago: Pip is drawing it.
+  const seen = useRef<Set<string> | null>(null);
+  const [drawing, setDrawing] = useState<string>();
+  const ids = list.map((c) => c.id).join();
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = new Set(ids.split(","));
+    const fresh = before && list.find((c) => !before.has(c.id));
+    if (fresh) setDrawing(fresh.title);
+  }, [ids]); // ids stands for list: a new list object every render
+  useEffect(() => {
+    if (!drawing) return;
+    const timer = setTimeout(() => setDrawing(undefined), 6000);
+    return () => clearTimeout(timer);
+  }, [drawing]);
   async function act(body: object) {
     setError("");
     try {
@@ -280,7 +381,7 @@ export default function Canvas({
   const missing = CARDS.filter((c) => c.id !== "destination" && c.id !== "budget" && !list.some((x) => x.id === c.id));
   return (
     <div className="canvas" aria-label="Decision canvas">
-      <PipStrip pipOn={pipOn} ai={ai} updating={list.find((c) => c.id === active)?.title} />
+      <PipStrip pipOn={pipOn} ai={ai} updating={list.find((c) => c.id === active)?.title} drawing={drawing} />
       {error && <p role="alert">{error}</p>}
       {SECTIONS.map((section, i) => {
         const cards = list.filter((c) => c.section === i);
@@ -288,7 +389,7 @@ export default function Canvas({
         return (
           <section key={section} className="canvas-section" aria-labelledby={`section-${i}`}>
             <h2 className="section-head" id={`section-${i}`}>
-              {String(i + 1).padStart(2, "0")} / {section}
+              <span className="section-num">{String(i + 1).padStart(2, "0")}</span> {section}
             </h2>
             <div className="cards">
               <AnimatePresence initial={false}>
@@ -302,16 +403,26 @@ export default function Canvas({
                       layout
                       key={card.id}
                       className="dcard glass"
+                      data-card={card.id}
                       data-size={card.size}
                       data-state={card.state}
                       data-active={glowing}
                       data-collapsed={collapsed}
                       aria-labelledby={`card-${card.id}`}
-                      initial={{ opacity: 0, scale: 0.94, y: 16 }}
-                      animate={{ opacity: 1, scale: 1, y: 0 }}
-                      exit={{ opacity: 0, scale: 0.94 }}
-                      transition={{ type: "spring", stiffness: 260, damping: 26 }}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.25 }}
                     >
+                      {/* the outline drawn in by pen when a card first appears (CSS animates it once) */}
+                      <svg className="dcard-ink" aria-hidden="true">
+                        <rect width="100%" height="100%" rx="20" pathLength={1} />
+                      </svg>
+                      {DOODLES[card.id] && (
+                        <svg className="card-doodle doodle" viewBox="0 0 48 48" aria-hidden="true">
+                          <path d={DOODLES[card.id]} />
+                        </svg>
+                      )}
                       <header className="dcard-head">
                         <span className="dcard-icon">
                           <Icon name={card.icon} />
@@ -321,7 +432,7 @@ export default function Canvas({
                           {!collapsed && <p className="dcard-hint">{card.hint}</p>}
                         </div>
                         <span className="state" data-state={glowing ? "active" : card.state}>
-                          {glowing && <Icon name="sparkle" />}
+                          {glowing ? <Icon name="sparkle" /> : card.state === "agreed" && <Icon name="check" />}
                           {glowing ? "Pip is updating" : STATE_LABEL[card.state]}
                         </span>
                       </header>
