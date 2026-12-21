@@ -8,7 +8,7 @@ import httpx
 from dotenv import dotenv_values, load_dotenv
 from firebase_admin import auth
 
-from room_api import database, firebase_app
+from room_api import FIRESTORE_DATABASE, database, firebase_app
 
 
 def main():
@@ -107,7 +107,7 @@ def main():
             direct = client.get(
                 "https://firestore.googleapis.com/v1/projects/"
                 + config["projectId"]
-                + "/databases/(default)/documents/rooms/"
+                + f"/databases/{FIRESTORE_DATABASE}/documents/rooms/"
                 + room_id,
                 headers=headers[0],
             )

@@ -287,6 +287,31 @@ def test_look_up_keeps_sources_and_travel_links_for_the_answer_card(monkeypatch)
     assert pip.found[-1]["uri"] == "https://www.redbus.in/bus-tickets/pune-to-goa"
 
 
+def test_update_canvas_keeps_only_links_found_in_this_answer(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        rooms, "mutate", lambda room_id, uid, kind, action, **turn: calls.append(action)
+    )
+    pip = object.__new__(pip_agent.Pip)
+    pip.room_id, pip.current = "room-one", "answer-1"
+    pip.found = [{"title": "Hut", "uri": "https://maps.google.com/?cid=1"}]
+    add = [
+        {"label": "Beach Hut", "url": "https://maps.google.com/?cid=1"},
+        {"label": "Made Up", "url": "https://example.com/invented"},
+    ]
+    args = {"category": "stay", "add": add, "pick": ["Beach Hut"]}
+    assert pip.tool("update_canvas", args, "bob", "answer-1")["status"] == "updated"
+    assert [(i.label, i.url) for i in calls[0].add] == [
+        ("Beach Hut", "https://maps.google.com/?cid=1"),
+        ("Made Up", None),
+    ]
+    assert calls[0].pick == ["Beach Hut"]
+    assert "error" in pip.tool("update_canvas", args, "", "answer-1")  # a chime
+    assert "error" in pip.tool(
+        "update_canvas", {"category": "budget"}, "bob", "answer-1"
+    )
+
+
 # ---- notes: deletion ------------------------------------------------------------
 
 

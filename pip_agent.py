@@ -19,6 +19,7 @@ from livekit import rtc
 from livekit.plugins import google
 from pydantic import ValidationError
 
+import canvas
 import integrations
 import memory
 import orchestrator
@@ -53,7 +54,13 @@ Indian rupees: one amount, or a range such as "forty to sixty thousand" (the low
 and max_per_person_inr). If they say they have not decided, do not call it: ask. Preferences stay personal and budgets stay pending until people confirm on the
 board. start_research needs a confirmed group budget. draft_vendor_enquiry only drafts an
 email to a vendor for the group's approved option, and only for the host; every member then
-approves it and the host sends it on the Plan page. You cannot book, approve, vote, send
+approves it and the host sends it on the Plan page.
+The room has a canvas of topic cards: dates, areas, activities, stay, food, transport, vibe
+and questions. Use update_canvas when the asker asks to add, shortlist, unshortlist, remove
+or lock options there; only the host can lock a card. When you name specific places to
+stay, activities, areas or restaurants that you found with look_up or search_places in this
+answer, also add them to the matching card, each with its link from those results if it has
+one; never make up a link. You cannot book, approve, vote, send
 messages or speak for anyone else. When a tool can do what the asker asks, call it in
 this reply, in any language; never say you have done or will do something without calling
 its tool. Confirm a write only after the tool reports success.
@@ -129,6 +136,44 @@ TOOLS = types.Tool(
                         "description": "Up to 5 questions the asker wants answered",
                     }
                 },
+            },
+        ),
+        types.FunctionDeclaration(
+            name="update_canvas",
+            description=(
+                "Change one card of the room's canvas for the asker: add options (with a "
+                "link found in this answer), shortlist, unshortlist or remove options by "
+                "their label, or lock or reopen the card (host only)."
+            ),
+            parameters_json_schema={
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string", "enum": list(canvas.CATEGORIES)},
+                    "add": {
+                        "type": "array",
+                        "description": "Up to 6 new options, short names of 1 to 4 words",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": {"type": "string"},
+                                "url": {
+                                    "type": "string",
+                                    "description": "Its link from look_up or "
+                                    "search_places in this answer, if any",
+                                },
+                            },
+                            "required": ["label"],
+                        },
+                    },
+                    "pick": {"type": "array", "items": {"type": "string"}},
+                    "unpick": {"type": "array", "items": {"type": "string"}},
+                    "remove": {"type": "array", "items": {"type": "string"}},
+                    "agreed": {
+                        "type": "boolean",
+                        "description": "true to lock the card as agreed, false to reopen it",
+                    },
+                },
+                "required": ["category"],
             },
         ),
         types.FunctionDeclaration(
@@ -548,6 +593,24 @@ class Pip:
                     "status": "drafted",
                     "note": "Members approve it on the Plan page; only the host can send.",
                 }
+            if name == "update_canvas":
+                found = {s["uri"] for s in self.found}
+                items = [
+                    {"label": str(i.get("label") or "")[: canvas.LABEL]}
+                    | ({"url": i["url"]} if i.get("url") in found else {})
+                    for i in args.get("add") or []
+                    if isinstance(i, dict)
+                ]  # a link only from this answer's results, never one the model made up
+                action = canvas.VoiceEdit.model_validate(
+                    {
+                        k: args[k]
+                        for k in ("pick", "unpick", "remove", "agreed")
+                        if k in args
+                    }
+                    | {"category": args.get("category"), "add": items}
+                )
+                write("canvas", action)
+                return {"status": "updated", "category": action.category}
             if name == "look_up":
                 self.start_filler()
                 found = integrations.look_up(str(args.get("query", ""))[:300])
@@ -564,6 +627,8 @@ class Pip:
                     self.found += integrations.travel_links(origin, to, day)
                 return found
         except ValidationError:
+            if name == "update_canvas":
+                return {"error": "Invalid edit. Use short labels, at most 6 to add."}
             return {
                 "error": "Invalid value. Ask for one place name, or a whole-rupee amount or range."
             }

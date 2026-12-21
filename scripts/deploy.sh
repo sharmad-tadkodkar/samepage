@@ -7,7 +7,7 @@
 #   scripts/deploy.sh deploy      deploy both, then allow the URL in Firebase sign-in
 #   scripts/deploy.sh worker-on   start the voice worker before a session
 #   scripts/deploy.sh worker-off  stop the voice worker after a session
-#   scripts/deploy.sh always-on   1 API instance + worker running (evaluation period)
+#   scripts/deploy.sh always-on   1 API instance + worker running (demos)
 #   scripts/deploy.sh on-demand   API scales to zero, worker stopped
 #   scripts/deploy.sh status
 set -euo pipefail
@@ -23,7 +23,7 @@ REGION=$(env_value CLOUD_RUN_REGION)
 REGION=${REGION:-us-central1}
 CALENDAR_SA=$(env_value CALENDAR_SERVICE_ACCOUNT)
 REPO=samepage
-SERVICE=samepage-v2  # version-2 branch: never the evaluation service (samepage)
+SERVICE=samepage-v2
 POOL=samepage-v2-worker
 DATABASE=samepage-v2 # Firestore; must match FIRESTORE_DATABASE in room_api.py
 IMAGE=$REGION-docker.pkg.dev/$PROJECT/$REPO/samepage-v2

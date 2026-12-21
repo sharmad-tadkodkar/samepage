@@ -48,7 +48,6 @@ def firebase_app():
 
 @lru_cache
 def database():
-    # version-2 branch: never the evaluation instance's (default) database.
     return firestore.client(app=firebase_app(), database_id=FIRESTORE_DATABASE)
 
 
@@ -292,6 +291,7 @@ def mutate(room_id, uid, action, body=None, **turn):
     """Member write; voice tools pass turn_id/turn_active for consent checks.
     Free text bound for shared room state is screened first (browser and voice)."""
     text = [getattr(body, f, None) for f in ("destination", "title", "agenda", "label")]
+    text += [item.label for item in getattr(body, "add", None) or []]
     if action in {"board", "meta", "canvas"} and any(text):
         token = usage.ROOM.set(
             room_id

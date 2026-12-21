@@ -11,7 +11,7 @@ from starlette.concurrency import run_in_threadpool
 import room_api
 from config import ConfigurationError, livekit_settings
 
-AGENT_NAME = "samepage-facilitator-v2"  # distinct from the evaluation worker on the shared LiveKit project
+AGENT_NAME = "samepage-facilitator-v2"  # must match the deployed worker
 AGENT_ID = "samepage-ai"
 router = APIRouter(prefix="/api/v1")
 

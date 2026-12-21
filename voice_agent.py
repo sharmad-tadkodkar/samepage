@@ -46,6 +46,7 @@ log = logging.getLogger("samepage.agent")
 STANDARD = rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
 FOLLOW_UP = 8  # seconds after a bare "Hey Pip" in which the next line is the question
 IDLE_EXIT = 60  # seconds without any human in the call
+CANVAS_EVERY = 2  # seconds between canvas sorts while people are talking
 
 
 def should_transcribe(room: dict | None, uid: str, mic_live: bool) -> bool:
@@ -415,8 +416,7 @@ class Controller:
                     self.done.set()
 
     async def housekeeping(self) -> None:
-        """Suggestions every 10 s, canvas every 15 s, summaries every 60 s, usage
-        flush every 15 s."""
+        """Suggestions every 10 s, summaries every 60 s, usage flush every 15 s."""
         tick = 0
         while not self.done.is_set():
             await asyncio.sleep(5)
@@ -427,13 +427,23 @@ class Controller:
             if tick % 12 == 0:
                 jobs.append(lambda: memory.update_summaries(self.room_id))
             if tick % 3 == 0:
-                jobs.append(self.canvaser.check)
                 jobs.append(lambda: usage.flush(self.room_id))
             for job in jobs:
                 try:
                     await asyncio.to_thread(job)
                 except Exception as exc:  # noqa: BLE001 - notes work must not stop Pip
                     log.warning("Pip housekeeping failed: %s", type(exc).__name__)
+
+    async def sort_canvas(self) -> None:
+        """Own loop so the canvas never queues behind suggestions or summaries.
+        check() is a no-op without new lines, so Gemini runs only while people talk,
+        one call at a time, batching whatever was said during the previous call."""
+        while not self.done.is_set():
+            await asyncio.sleep(CANVAS_EVERY)
+            try:
+                await asyncio.to_thread(self.canvaser.check)
+            except Exception as exc:  # noqa: BLE001 - canvas work must not stop Pip
+                log.warning("Pip canvas update failed: %s", type(exc).__name__)
 
     async def start(self) -> None:
         self.stt = speech_to_text()
@@ -466,7 +476,12 @@ class Controller:
         await self.announce("on")
         self.tasks = [
             asyncio.create_task(t)
-            for t in (self.watch(), self.housekeeping(), self.pip.run())
+            for t in (
+                self.watch(),
+                self.housekeeping(),
+                self.sort_canvas(),
+                self.pip.run(),
+            )
         ]
 
     async def stop(self) -> None:

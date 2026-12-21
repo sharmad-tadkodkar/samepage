@@ -66,6 +66,12 @@ POLICY = {
         "effect": "room",
         "where": "enquiry",
     },
+    "update_canvas": {
+        "caller": "model",
+        "gate": "asker_turn",
+        "effect": "room",
+        "where": "canvas",
+    },
     # Pip in a private check-in (private.TOOL)
     "note_private": {
         "caller": "model",

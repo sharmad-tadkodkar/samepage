@@ -7,11 +7,10 @@ integrations, tests and known limitations.
 
 One image, two Cloud Run resources in `us-central1`:
 
-> **version-2 branch:** deploys to `samepage-v2` / `samepage-v2-worker`, the Firestore
-> database `samepage-v2` and LiveKit agent `samepage-facilitator-v2`, so it never
-> touches the evaluation instance (`samepage`, `(default)` database). It still
-> shares the Google Cloud project, Firebase sign-in, LiveKit project, calendar and
-> mailbox. Never merge this branch into `main` before the evaluation ends.
+> **Deployment names:** the app deploys to `samepage-v2` / `samepage-v2-worker`, the
+> Firestore database `samepage-v2` and LiveKit agent `samepage-facilitator-v2`. The
+> "v2" names date from the competition period and are kept so the live instance and
+> its data stay where they are.
 
 - **`samepage` service:** the built frontend and the FastAPI API on one origin (no
   CORS). Public URL; every API call still needs Firebase sign-in and room
@@ -33,7 +32,7 @@ scripts/deploy.sh build       # Cloud Build; tags the image with the git commit
 scripts/deploy.sh deploy      # deploy both and allow the URLs in Firebase sign-in
 scripts/deploy.sh worker-on   # start the voice worker before a session
 scripts/deploy.sh worker-off  # stop it afterwards (Pip cannot join while off)
-scripts/deploy.sh always-on   # evaluation period: 1 warm API instance + worker
+scripts/deploy.sh always-on   # demos: 1 warm API instance + worker
 scripts/deploy.sh on-demand   # back to scale-to-zero, worker off
 scripts/deploy.sh status
 ```
