@@ -18,7 +18,6 @@ import CheckIn from "./CheckIn";
 import Home from "./Home";
 import Intro from "./Intro";
 import Lobby from "./Lobby";
-import { CRITTERS, type CritterId } from "./Critters";
 import Voice, { type Peer } from "./Voice";
 import TopBar, { type View } from "./TopBar";
 import Pet, { type AiState } from "./Pet";
@@ -67,10 +66,6 @@ function App() {
   const [user, setUser] = useState<User | null>(null),
     [room, setRoom] = useState<Room | null>(null);
   const [name, setName] = useState(localStorage.getItem("samepage:name") || "");
-  const [avatar, setAvatar] = useState<CritterId>(() => {
-    const saved = localStorage.getItem("samepage:avatar");
-    return CRITTERS.find((c) => c.id === saved)?.id ?? "panda";
-  });
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [connected, setConnected] = useState(false);
@@ -378,11 +373,6 @@ function App() {
         <Lobby
           name={name}
           onName={setName}
-          avatar={avatar}
-          onAvatar={(id) => {
-            setAvatar(id);
-            localStorage.setItem("samepage:avatar", id);
-          }}
           joining={Boolean(roomId)}
           ready={Boolean(user) && !busy}
           status={
